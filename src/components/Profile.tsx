@@ -4,10 +4,10 @@
  */
 
 import React, { useState } from 'react';
-import { useMainApp } from '../store';
+import { useMainApp, useUpstoxStatus } from '../store';
 import { 
   Flame, Award, ShieldAlert, CheckCircle, TrendingUp, Activity, 
-  RefreshCw, LogOut, Bell, Sun, Moon
+  RefreshCw, LogOut, Bell, Sun, Moon, Wifi, Radio, Key
 } from 'lucide-react';
 
 interface ProfileProps {
@@ -17,10 +17,17 @@ interface ProfileProps {
 
 export const Profile: React.FC<ProfileProps> = React.memo(({ onLogout, initialSubTab = 'stats' }) => {
   const { 
-    user, badges, challenges, notifications, markNotificationAsRead, 
+    user, positions = [], badges, challenges, notifications, markNotificationAsRead, 
     clearAllNotifications, resetAccount, updateBalance, 
     theme, toggleTheme 
   } = useMainApp();
+
+  const profileWinRate = React.useMemo(() => {
+    const closed = positions.filter(p => p.status === 'Closed');
+    if (closed.length === 0) return 0;
+    const wins = closed.filter(p => (p.realizedPnl || 0) > 0).length;
+    return Math.round((wins / closed.length) * 100);
+  }, [positions]);
 
   // Map legacy sub-tabs into 3 clean, focused tabs
   const resolveTab = (t?: string): 'overview' | 'notifications' | 'settings' => {
@@ -28,6 +35,11 @@ export const Profile: React.FC<ProfileProps> = React.memo(({ onLogout, initialSu
     if (t === 'settings' || t === 'subscription') return 'settings';
     return 'overview';
   };
+
+  const { upstoxStatus, connectUpstoxManually } = useUpstoxStatus();
+  const [tokenInput, setTokenInput] = useState('');
+  const [tokenMsg, setTokenMsg] = useState<{ text: string; error: boolean } | null>(null);
+  const [isUpdatingToken, setIsUpdatingToken] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'notifications' | 'settings'>(resolveTab(initialSubTab));
   const [resetVal, setResetVal] = useState<number>(500000);
@@ -71,6 +83,10 @@ export const Profile: React.FC<ProfileProps> = React.memo(({ onLogout, initialSu
         </div>
 
         <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 border-slate-100 dark:border-white/5 pt-3 sm:pt-0">
+          <div className="flex items-center gap-1.5 bg-blue-500/10 px-3 py-1.5 rounded-xl border border-blue-500/20">
+            <TrendingUp className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" />
+            <span className="text-xs font-bold text-blue-600 dark:text-sky-400">{profileWinRate}% Win Rate</span>
+          </div>
           <div className="flex items-center gap-1.5 bg-amber-500/10 px-3 py-1.5 rounded-xl border border-amber-500/20">
             <Flame className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
             <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{user.streak}d Streak</span>
@@ -271,6 +287,87 @@ export const Profile: React.FC<ProfileProps> = React.memo(({ onLogout, initialSu
             >
               <RefreshCw className="w-3.5 h-3.5" /> Reset Account & Positions
             </button>
+          </div>
+
+          {/* Upstox Live Market Feed (1-Year Token) */}
+          <div className="md:col-span-2 bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl p-5 space-y-4 shadow-sm">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className={`p-2 rounded-xl ${upstoxStatus.isRealUpstox ? 'bg-emerald-500/10 text-emerald-500' : 'bg-blue-500/10 text-blue-500'}`}>
+                  <Radio className="w-4 h-4 animate-pulse" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase font-mono flex items-center gap-2">
+                    Upstox Live Market Data Feed
+                    {upstoxStatus.isRealUpstox && (
+                      <span className="bg-emerald-500/10 text-emerald-500 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/20">
+                        1-Year Token Active
+                      </span>
+                    )}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
+                    Streaming live NSE and BSE market quotes with real continuous prices.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-gray-400">
+                  Account: <strong className="text-slate-800 dark:text-gray-200">4UAPW6</strong>
+                </span>
+                <span className="text-emerald-500 text-xs font-bold flex items-center gap-1">
+                  <CheckCircle className="w-3.5 h-3.5" /> Connected
+                </span>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-white/5">
+              <label className="text-[11px] font-bold text-slate-600 dark:text-gray-300 block mb-1.5">
+                Update Upstox API Analytics Token
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Key className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    placeholder="Paste Upstox Analytics Token (starts with eyJ...)"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-800 dark:text-gray-200 focus:outline-none focus:border-blue-500 transition font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!tokenInput.trim() || isUpdatingToken}
+                  onClick={async () => {
+                    if (!tokenInput.trim()) return;
+                    setIsUpdatingToken(true);
+                    setTokenMsg(null);
+                    try {
+                      const res = await connectUpstoxManually(tokenInput.trim());
+                      if (res.success) {
+                        setTokenMsg({ text: 'Upstox Analytics Token linked and active!', error: false });
+                        setTokenInput('');
+                      } else {
+                        setTokenMsg({ text: res.error || 'Failed to link token.', error: true });
+                      }
+                    } catch (e: any) {
+                      setTokenMsg({ text: e.message || 'Error updating token.', error: true });
+                    } finally {
+                      setIsUpdatingToken(false);
+                    }
+                  }}
+                  className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer shrink-0"
+                >
+                  {isUpdatingToken ? 'Updating...' : 'Update Token'}
+                </button>
+              </div>
+              {tokenMsg && (
+                <p className={`text-[11px] mt-1.5 font-medium ${tokenMsg.error ? 'text-red-500' : 'text-emerald-500'}`}>
+                  {tokenMsg.text}
+                </p>
+              )}
+            </div>
           </div>
 
           {/* Sign Out */}

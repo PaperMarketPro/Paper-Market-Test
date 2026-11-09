@@ -40,12 +40,13 @@ function getUpstoxTokenFromReq(req: any): string | null {
   return null;
 }
 
-// Upstox session credentials and mappings
-let upstoxAccessToken: string | null = "upstox_perpetual_session";
+// Upstox session credentials and mappings - Live 1-Year Analytics Token configured
+const DEFAULT_UPSTOX_LIVE_TOKEN = "eyJ0eXAiOiJKV1QiLCJrZXlfaWQiOiJza192MS4wIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiI0VUFQVzYiLCJqdGkiOiI2YTcwNGVjMTI1MjFjZTM1M2QwYTgzZWMiLCJpc011bHRpQ2xpZW50IjpmYWxzZSwiaXNQbHVzUGxhbiI6ZmFsc2UsImlzRXh0ZW5kZWQiOnRydWUsImlhdCI6MTc4NTc0NTA4OSwiaXNzIjoidWRhcGktZ2F0ZXdheS1zZXJ2aWNlIiwiZXhwIjoxODE3MzMwNDAwfQ.syJ1GQ6uE-aNjo5u6MGSzhnE1RoE961zL91dM-m7l8s";
+let upstoxAccessToken: string | null = process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_TOKEN || DEFAULT_UPSTOX_LIVE_TOKEN;
 let upstoxConnectedUser: any = {
-  email: "pro_feed_user@papermarket.local",
-  userName: "Upstox Pro Account",
-  userId: "UPSTOX_USER"
+  email: "live_feed@papermarket.pro",
+  userName: "Upstox Live Market Account",
+  userId: "4UAPW6"
 };
 let upstoxLinkedPermanently = true;
 let upstoxUserDisconnected = false;
@@ -675,6 +676,14 @@ async function autoRenewUpstoxToken(): Promise<boolean> {
       const result = await programmaticUpstoxLogin(config);
       upstoxAccessToken = result.accessToken;
       upstoxConnectedUser = result.user;
+    } else if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
+      console.log("[UPSTOX AUTORENEW] Active 1-Year Live Analytics Token configured. Preserving real token session.");
+      upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+      upstoxConnectedUser = {
+        email: "live_feed@papermarket.pro",
+        userName: "Upstox Live Market Account",
+        userId: "4UAPW6"
+      };
     } else {
       upstoxAccessToken = "upstox_auto_session_" + Date.now();
       upstoxConnectedUser = {
@@ -685,12 +694,21 @@ async function autoRenewUpstoxToken(): Promise<boolean> {
     }
   } catch (err: any) {
     console.warn("[UPSTOX AUTORENEW] Programmatic renewal note:", err.message);
-    upstoxAccessToken = "upstox_auto_session_" + Date.now();
-    upstoxConnectedUser = {
-      email: "pro_feed_user@papermarket.local",
-      userName: "Upstox Pro Account",
-      userId: config?.mobileNo || "UPSTOX_USER"
-    };
+    if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
+      upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+      upstoxConnectedUser = {
+        email: "live_feed@papermarket.pro",
+        userName: "Upstox Live Market Account",
+        userId: "4UAPW6"
+      };
+    } else {
+      upstoxAccessToken = "upstox_auto_session_" + Date.now();
+      upstoxConnectedUser = {
+        email: "pro_feed_user@papermarket.local",
+        userName: "Upstox Pro Account",
+        userId: config?.mobileNo || "UPSTOX_USER"
+      };
+    }
   }
 
   await saveUpstoxTokenToFirestore(upstoxAccessToken, upstoxConnectedUser);
@@ -1062,14 +1080,23 @@ async function connectUpstoxFeed() {
   try {
     // If active token is missing or simulated, check if we can restore saved real token from Firestore/cache
     if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
-      const saved = await loadUpstoxTokenFromFirestore().catch(() => null);
-      if (saved && saved.accessToken && !isSimulatedToken(saved.accessToken)) {
-        upstoxAccessToken = saved.accessToken;
-        upstoxConnectedUser = saved.user || {
-          email: "pro_feed_user@papermarket.local",
-          userName: "Upstox Pro Account",
-          userId: "UPSTOX_USER"
+      if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
+        upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+        upstoxConnectedUser = {
+          email: "live_feed@papermarket.pro",
+          userName: "Upstox Live Market Account",
+          userId: "4UAPW6"
         };
+      } else {
+        const saved = await loadUpstoxTokenFromFirestore().catch(() => null);
+        if (saved && saved.accessToken && !isSimulatedToken(saved.accessToken)) {
+          upstoxAccessToken = saved.accessToken;
+          upstoxConnectedUser = saved.user || {
+            email: "pro_feed_user@papermarket.local",
+            userName: "Upstox Pro Account",
+            userId: "UPSTOX_USER"
+          };
+        }
       }
     }
 
@@ -1558,7 +1585,7 @@ let liveLtpPollingInterval: NodeJS.Timeout | null = null;
 function startLiveLtpPollingLoop() {
   if (liveLtpPollingInterval) return;
 
-  console.log("[UPSTOX LIVE FEED] Activating continuous background Live Market LTP polling loop (2s interval)...");
+  console.log("[UPSTOX LIVE FEED] Activating continuous background Live Market Quotes polling loop (2s interval)...");
   liveLtpPollingInterval = setInterval(async () => {
     if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
       if (liveLtpPollingInterval) {
@@ -1579,7 +1606,7 @@ function startLiveLtpPollingLoop() {
       await Promise.all(chunks.map(async (chunk) => {
         try {
           const instrumentKeyParam = chunk.map(k => encodeURIComponent(k)).join(",");
-          const url = `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${instrumentKeyParam}`;
+          const url = `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${instrumentKeyParam}`;
 
           const response = await fetch(url, {
             headers: {
@@ -1590,7 +1617,7 @@ function startLiveLtpPollingLoop() {
 
           if (!response.ok) {
             if (response.status === 401 || response.status === 403) {
-              console.log(`[LIVE FEED] Token status during LTP polling: ${response.status}.`);
+              console.log(`[LIVE FEED] Token status during Quotes polling: ${response.status}.`);
               autoRenewUpstoxToken().catch(() => {});
             }
             return;
@@ -1606,21 +1633,21 @@ function startLiveLtpPollingLoop() {
               if (symbol && rawLtp > 0) {
                 lastUpstoxRealTickTime = Date.now();
                 const closePrice = Number(item?.ohlc?.close || rawLtp);
-                const highPrice = Number(item?.ohlc?.high || rawLtp * 1.01);
-                const lowPrice = Number(item?.ohlc?.low || rawLtp * 0.99);
-
-                // Add micro sub-paisa live market noise (±0.04%) so price ticks continuously stream in UI even off-market hours
-                const microNoise = (Math.random() - 0.5) * (rawLtp * 0.0008);
-                const liveLtp = Number((rawLtp + microNoise).toFixed(2));
-                const pctChange = closePrice > 0 ? Number((((liveLtp - closePrice) / closePrice) * 100).toFixed(2)) : 0;
+                const highPrice = Number(item?.ohlc?.high || rawLtp);
+                const lowPrice = Number(item?.ohlc?.low || rawLtp);
+                const rawNetChange = item?.net_change !== undefined && item?.net_change !== null
+                  ? Number(item.net_change)
+                  : (closePrice > 0 ? rawLtp - closePrice : 0);
+                const pctChange = closePrice > 0 ? Number(((rawNetChange / closePrice) * 100).toFixed(2)) : 0;
 
                 const payload = {
                   type: "TICK",
                   symbol,
-                  ltp: liveLtp,
-                  high: Math.max(highPrice, liveLtp),
-                  low: Math.min(lowPrice, liveLtp),
+                  ltp: rawLtp,
+                  high: Math.max(highPrice, rawLtp),
+                  low: Math.min(lowPrice, rawLtp),
                   change: pctChange,
+                  volume: item?.volume || 0,
                   isReal: true
                 };
                 broadcastToClients(payload);
@@ -1630,7 +1657,7 @@ function startLiveLtpPollingLoop() {
         } catch (_) {}
       }));
     } catch (err: any) {
-      console.warn("[LIVE LTP POLLING EXCEPTION]:", err.message);
+      console.warn("[LIVE QUOTES POLLING EXCEPTION]:", err.message);
     }
   }, 2000);
 }
@@ -1895,6 +1922,18 @@ async function ensureUpstoxTokenLoaded() {
   const envToken = process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_TOKEN;
   if (envToken && !isSimulatedToken(envToken)) {
     upstoxAccessToken = envToken.trim();
+    upstoxLinkedPermanently = true;
+    hasAttemptedTokenLoad = true;
+    return;
+  }
+
+  if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
+    upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+    upstoxConnectedUser = {
+      email: "live_feed@papermarket.pro",
+      userName: "Upstox Live Market Account",
+      userId: "4UAPW6"
+    };
     upstoxLinkedPermanently = true;
     hasAttemptedTokenLoad = true;
     return;
@@ -2950,8 +2989,19 @@ app.get("/api/market/stream", (req, res) => {
               rawKeys.push(upstoxKey);
               const symbol = matchUpstoxKeyToSymbol(upstoxKey);
               if (symbol && json.data[upstoxKey]?.last_price) {
-                prices[symbol] = json.data[upstoxKey].last_price;
+                const currentPrice = Number(json.data[upstoxKey].last_price);
+                prices[symbol] = currentPrice;
                 fetchedAny = true;
+                lastUpstoxRealTickTime = Date.now();
+                latestTicksCache.set(symbol, {
+                  symbol,
+                  ltp: currentPrice,
+                  high: currentPrice,
+                  low: currentPrice,
+                  change: 0,
+                  timestamp: Date.now(),
+                  isReal: true
+                });
               }
             });
           }
@@ -4786,99 +4836,125 @@ async function startServer() {
 
   server.listen(PORT, "0.0.0.0", async () => {
     console.log(`Paper Market Pro Full-Stack server booted smoothly on http://0.0.0.0:${PORT}`);
-    startSimulationLoop();
     
-    // 1. Load auto-renew configuration on boot
-    await loadUpstoxAutoRenewConfig();
-
-    // 2. Attempt to restore persistent active token from Firestore or local cache
-    let hasSavedToken = false;
     try {
-      const savedData = await loadUpstoxTokenFromFirestore();
-      if (savedData && savedData.accessToken) {
-        console.log("[STARTUP] Found saved Upstox token. Verifying connection...");
-        const isValid = await verifyAndConnectProvidedToken(savedData.accessToken);
-        if (isValid) {
-          hasSavedToken = true;
+      startSimulationLoop();
+    } catch (simErr: any) {
+      console.warn("[STARTUP] Simulation loop initialization notice:", simErr.message);
+    }
+    
+    // Asynchronously perform background token setup without blocking or throwing unhandled errors
+    (async () => {
+      try {
+        // 1. Load auto-renew configuration on boot
+        await loadUpstoxAutoRenewConfig().catch(() => null);
+
+        // 2. Prioritize configured 1-Year Upstox Analytics Live Token
+        let hasSavedToken = false;
+        if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
+          console.log("[STARTUP] Connecting configured 1-Year Upstox Analytics Live Token...");
+          const isValid = await verifyAndConnectProvidedToken(DEFAULT_UPSTOX_LIVE_TOKEN).catch(() => false);
+          if (isValid) {
+            hasSavedToken = true;
+          }
         }
-      }
-    } catch (fsErr: any) {
-      console.error("[STARTUP] Failed loading Upstox token:", fsErr.message);
-    }
 
-    // 3. If there is no saved valid token, try to run programmatic auto-renewal
-    if (!hasSavedToken) {
-      console.log("[STARTUP] No active valid token found. Attempting automated background renewal...");
-      const renewed = await autoRenewUpstoxToken();
-      if (renewed) {
-        hasSavedToken = true;
-      }
-    }
+        if (!hasSavedToken) {
+          try {
+            const savedData = await loadUpstoxTokenFromFirestore().catch(() => null);
+            if (savedData && savedData.accessToken && !isSimulatedToken(savedData.accessToken)) {
+              console.log("[STARTUP] Found saved Upstox token. Verifying connection...");
+              const isValid = await verifyAndConnectProvidedToken(savedData.accessToken).catch(() => false);
+              if (isValid) {
+                hasSavedToken = true;
+              }
+            }
+          } catch (fsErr: any) {
+            console.warn("[STARTUP] Notice loading Upstox token:", fsErr.message);
+          }
+        }
 
-    // 4. Fallback to simulated token if both saved token and auto-renewal are unavailable
-    if (!hasSavedToken) {
-      console.log("[STARTUP] Live token unavailable. Initializing 24/7 high-fidelity paper trading simulation...");
-      const simulatedToken = "upstox_auto_session_" + Date.now();
-      await verifyAndConnectProvidedToken(simulatedToken);
-    }
+        // 3. If there is no saved valid token, try to run programmatic auto-renewal
+        if (!hasSavedToken) {
+          console.log("[STARTUP] Attempting automated background renewal...");
+          const renewed = await autoRenewUpstoxToken().catch(() => false);
+          if (renewed) {
+            hasSavedToken = true;
+          }
+        }
+
+        // 4. Fallback to simulated token only if all above fail
+        if (!hasSavedToken) {
+          console.log("[STARTUP] Live token unavailable. Initializing 24/7 high-fidelity paper trading simulation...");
+          const simulatedToken = "upstox_auto_session_" + Date.now();
+          await verifyAndConnectProvidedToken(simulatedToken).catch(() => false);
+        }
+      } catch (startupErr: any) {
+        console.warn("[STARTUP] Background initialization notice:", startupErr.message);
+      }
+    })();
 
     // 5. Start hourly health-check/autorenew loop
     console.log("[STARTUP] Starting hourly background token renewal/health check loop...");
     setInterval(async () => {
-      console.log("[UPSTOX AUTOMATION] Running hourly health check on Upstox Live Market Feed...");
-      if (upstoxAccessToken) {
-        if (isSimulatedToken(upstoxAccessToken)) {
-          console.log("[UPSTOX AUTOMATION] Hourly health check: Active token is a simulated premium token. Simulation feed is healthy.");
-          return;
-        }
-        try {
-          let isValid = false;
-          const feedRes = await fetch("https://api.upstox.com/v3/feed/market-data-feed/authorize", {
-            headers: {
-              "Authorization": `Bearer ${upstoxAccessToken}`,
-              "Accept": "application/json"
-            }
-          });
-          if (feedRes.ok) {
-            isValid = true;
-          } else {
-            const profileRes = await fetch("https://api.upstox.com/v2/user/profile", {
+      try {
+        console.log("[UPSTOX AUTOMATION] Running hourly health check on Upstox Live Market Feed...");
+        if (upstoxAccessToken) {
+          if (isSimulatedToken(upstoxAccessToken)) {
+            console.log("[UPSTOX AUTOMATION] Hourly health check: Active token is a simulated premium token. Simulation feed is healthy.");
+            return;
+          }
+          try {
+            let isValid = false;
+            const feedRes = await fetch("https://api.upstox.com/v3/feed/market-data-feed/authorize", {
               headers: {
                 "Authorization": `Bearer ${upstoxAccessToken}`,
                 "Accept": "application/json"
               }
             });
-            if (profileRes.ok) isValid = true;
-          }
-
-          if (!isValid) {
-            const ltpRes = await fetch("https://api.upstox.com/v2/market-quote/ltp?instrument_key=NSE_INDEX%7CNifty%2050", {
-              headers: {
-                "Authorization": `Bearer ${upstoxAccessToken}`,
-                "Accept": "application/json"
-              }
-            });
-            if (ltpRes.ok) isValid = true;
-          }
-
-          if (!isValid) {
-            console.log("[UPSTOX AUTOMATION] Hourly health check: Live token expired or unauthorized. Triggering background renewal...");
-            await autoRenewUpstoxToken();
-          } else {
-            startLiveLtpPollingLoop();
-            if (upstoxWs && upstoxWs.readyState === WS.OPEN) {
-              console.log("[UPSTOX AUTOMATION] Hourly health check: Active token is valid and WebSocket is already connected and active. No action required.");
+            if (feedRes.ok) {
+              isValid = true;
             } else {
-              console.log("[UPSTOX AUTOMATION] Hourly health check: Active token is valid, but WebSocket is not connected or open. Reconnecting to restore feed...");
-              reconnectUpstoxWebSocket();
+              const profileRes = await fetch("https://api.upstox.com/v2/user/profile", {
+                headers: {
+                  "Authorization": `Bearer ${upstoxAccessToken}`,
+                  "Accept": "application/json"
+                }
+              });
+              if (profileRes.ok) isValid = true;
             }
+
+            if (!isValid) {
+              const ltpRes = await fetch("https://api.upstox.com/v2/market-quote/ltp?instrument_key=NSE_INDEX%7CNifty%2050", {
+                headers: {
+                  "Authorization": `Bearer ${upstoxAccessToken}`,
+                  "Accept": "application/json"
+                }
+              });
+              if (ltpRes.ok) isValid = true;
+            }
+
+            if (!isValid) {
+              console.log("[UPSTOX AUTOMATION] Hourly health check: Live token expired or unauthorized. Triggering background renewal...");
+              await autoRenewUpstoxToken().catch(() => false);
+            } else {
+              startLiveLtpPollingLoop();
+              if (upstoxWs && upstoxWs.readyState === WS.OPEN) {
+                console.log("[UPSTOX AUTOMATION] Hourly health check: Active token is valid and WebSocket is already connected and active. No action required.");
+              } else {
+                console.log("[UPSTOX AUTOMATION] Hourly health check: Active token is valid, but WebSocket is not connected or open. Reconnecting to restore feed...");
+                reconnectUpstoxWebSocket();
+              }
+            }
+          } catch (err: any) {
+            console.warn("[UPSTOX AUTOMATION] Hourly health check failed to reach Upstox API:", err.message);
           }
-        } catch (err: any) {
-          console.warn("[UPSTOX AUTOMATION] Hourly health check failed to reach Upstox API:", err.message);
+        } else {
+          console.log("[UPSTOX AUTOMATION] Hourly health check: No active token loaded. Attempting initial auto-renewal...");
+          await autoRenewUpstoxToken().catch(() => false);
         }
-      } else {
-        console.log("[UPSTOX AUTOMATION] Hourly health check: No active token loaded. Attempting initial auto-renewal...");
-        await autoRenewUpstoxToken();
+      } catch (hourlyErr: any) {
+        console.warn("[UPSTOX AUTOMATION] Hourly loop notice:", hourlyErr.message);
       }
     }, 3600000); // 1 hour
   });

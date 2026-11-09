@@ -125,11 +125,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
 
   const openPositions = React.useMemo(() => (positions || []).filter(p => p.status === 'Open'), [positions]);
 
-  const { winRate, openPositionsPnl } = React.useMemo(() => {
+  const { winRate, winsCount, totalClosedCount, openPositionsPnl } = React.useMemo(() => {
     const closedPositions = (positions || []).filter(p => p.status === 'Closed');
-    const winsCount = closedPositions.filter(p => (p.realizedPnl || 0) > 0).length;
-    const totalClosedCount = closedPositions.length || 1;
-    const winRateVal = closedPositions.length > 0 ? Math.round((winsCount / totalClosedCount) * 100) : 0;
+    const wins = closedPositions.filter(p => (p.realizedPnl || 0) > 0).length;
+    const total = closedPositions.length;
+    const winRateVal = total > 0 ? Math.round((wins / total) * 100) : 0;
 
     const openPnl = openPositions.reduce((acc, p) => {
       const singlePnl = p.direction === 'Long' ? (p.currentPrice - p.entryPrice) : (p.entryPrice - p.currentPrice);
@@ -138,6 +138,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
 
     return {
       winRate: winRateVal,
+      winsCount: wins,
+      totalClosedCount: total,
       openPositionsPnl: openPnl
     };
   }, [positions, openPositions]);
@@ -209,6 +211,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
             <span className="text-xs text-slate-500 dark:text-gray-400 block">Win Rate</span>
             <span className="text-sm font-bold text-blue-600 dark:text-sky-400 font-mono mt-0.5 block">
               {winRate}% Won
+            </span>
+            <span className="text-[10px] text-slate-400 dark:text-gray-500 font-mono block">
+              {winsCount}/{totalClosedCount} winning trades
             </span>
           </div>
         </div>

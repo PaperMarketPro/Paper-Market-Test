@@ -157,8 +157,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
   const [positions, setPositions] = useState<Position[]>(INITIAL_POSITIONS);
   
-  // Combine preset closed positions and live closed ones as history
-  const [closedHistory, setClosedHistory] = useState<Position[]>(CLOSED_POSITIONS);
+  // Combine preset closed positions and live closed ones as history with localStorage persistence
+  const [closedHistory, setClosedHistory] = useState<Position[]>(() => {
+    try {
+      const saved = localStorage.getItem('paper_market_closed_history');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+    return CLOSED_POSITIONS;
+  });
+
+  // Keep localStorage updated with closedHistory
+  useEffect(() => {
+    try {
+      localStorage.setItem('paper_market_closed_history', JSON.stringify(closedHistory));
+    } catch (_) {}
+  }, [closedHistory]);
 
   const [journals, setJournals] = useState<JournalEntry[]>(INITIAL_JOURNAL);
   const [insights, setInsights] = useState<AIInsight[]>(INITIAL_AI_INSIGHTS);
@@ -795,21 +811,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isRefreshingStatusRef = useRef(false);
 
   const fetchRealUpstoxLtp = useCallback(async () => {
-    // Demo price engine operates locally in memory with zero external API calls
-    return;
-  }, []);
+    if (isFetchingLtpRef.current) return;
+    isFetchingLtpRef.current = true;
+    try {
+      const savedToken = getStoredUpstoxToken();
+      const headers: Record<string, string> = {};
+      if (savedToken) {
+        headers['x-upstox-access-token'] = savedToken;
+        headers['Authorization'] = `Bearer ${savedToken}`;
+      }
+      const res = await fetch(getApiUrl('/api/integrations/upstox/ltp'), { headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.prices) {
+          const prices = json.prices as Record<string, number>;
+          Object.entries(prices).forEach(([symbol, ltp]) => {
+            if (ltp > 0) {
+              pendingTicksRef.current[symbol] = { ltp, isSim: false };
+            }
+          });
+        }
+      }
+    } catch (_) {
+      // Ignore network errors in background polling
+    } finally {
+      isFetchingLtpRef.current = false;
+    }
+  }, [getStoredUpstoxToken]);
 
   const refreshUpstoxStatus = useCallback(async () => {
-    setUpstoxStatus(prev => ({
-      ...prev,
-      connected: true,
-      wsConnected: true,
-      isRealUpstox: false,
-      wsConnectionState: 'CONNECTED',
-      isStale: false,
-      user: { email: "demo@papermarket.pro", userName: "Demo Market Feed", userId: "DEMO_FEED" }
-    }));
-  }, []);
+    if (isRefreshingStatusRef.current) return;
+    isRefreshingStatusRef.current = true;
+    try {
+      const savedToken = getStoredUpstoxToken();
+      const headers: Record<string, string> = {};
+      if (savedToken) {
+        headers['x-upstox-access-token'] = savedToken;
+        headers['Authorization'] = `Bearer ${savedToken}`;
+      }
+      const res = await fetch(getApiUrl('/api/integrations/upstox/status'), { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setUpstoxStatus({
+          connected: !!data.connected,
+          wsConnected: !!data.wsConnected,
+          user: data.user || null,
+          config: data.config || null,
+          isRealUpstox: !!data.isRealUpstox,
+          wsConnectionState: data.wsConnected ? 'CONNECTED' : (data.connected ? 'CONNECTING' : 'DISCONNECTED'),
+          isStale: !!data.isStale
+        });
+      }
+    } catch (_) {
+      // Keep existing status if transient network glitch
+    } finally {
+      isRefreshingStatusRef.current = false;
+    }
+  }, [getStoredUpstoxToken]);
 
   const disconnectUpstox = async () => {
     try {
@@ -1117,17 +1175,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
     }, 400);
 
+    // Connect to backend WebSocket to stream real-time Upstox market ticks
+    const connectClientWs = () => {
+      try {
+        const wsUrl = getWsUrl();
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+          reconnectAttempts = 0;
+          if (fallbackInterval) {
+            clearInterval(fallbackInterval);
+            fallbackInterval = null;
+          }
+          refreshUpstoxStatus();
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'TICK' && data.symbol && data.ltp) {
+              pendingTicksRef.current[data.symbol] = {
+                ltp: data.ltp,
+                high: data.high,
+                low: data.low,
+                change: data.change,
+                isSim: false
+              };
+            } else if (data.type === 'SNAPSHOT' && Array.isArray(data.ticks)) {
+              data.ticks.forEach((t: any) => {
+                if (t.symbol && t.ltp) {
+                  pendingTicksRef.current[t.symbol] = {
+                    ltp: t.ltp,
+                    high: t.high,
+                    low: t.low,
+                    change: t.change,
+                    isSim: false
+                  };
+                }
+              });
+            } else if (data.type === 'STATUS') {
+              setUpstoxStatus(prev => ({
+                ...prev,
+                connected: !!data.connected,
+                wsConnected: !!data.connected,
+                isRealUpstox: !!data.isRealUpstox,
+                wsConnectionState: data.connected ? 'CONNECTED' : 'CONNECTING',
+                isStale: !!data.isStale,
+                user: data.user || prev.user
+              }));
+            }
+          } catch (_) {}
+        };
+
+        ws.onerror = () => {
+          if (!fallbackInterval) startFallbackSimulation();
+        };
+
+        ws.onclose = () => {
+          reconnectAttempts++;
+          const delay = Math.min(5000, 1000 * Math.pow(1.5, reconnectAttempts));
+          reconnectTimeout = setTimeout(connectClientWs, delay);
+          if (!fallbackInterval) startFallbackSimulation();
+        };
+      } catch (_) {
+        startFallbackSimulation();
+      }
+    };
+
     const startFallbackSimulation = () => {
       if (fallbackInterval) return;
-      setUpstoxStatus(prev => ({
-        ...prev,
-        connected: true,
-        wsConnected: true,
-        isRealUpstox: false,
-        wsConnectionState: 'CONNECTED',
-        isStale: false,
-        user: { email: "demo@papermarket.pro", userName: "Demo Market Feed", userId: "DEMO_FEED" }
-      }));
       fallbackInterval = setInterval(() => {
         const all = instrumentsRef.current;
         if (!all || all.length === 0) return;
@@ -1153,13 +1269,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, 2000);
     };
 
-    startFallbackSimulation();
+    connectClientWs();
 
     return () => {
+      if (ws) {
+        try { ws.close(); } catch (_) {}
+      }
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
       if (fallbackInterval) clearInterval(fallbackInterval);
       if (batchInterval) clearInterval(batchInterval);
     };
-  }, []);
+  }, [refreshUpstoxStatus]);
 
   // AI Auto-Trader Real-Time Strategy Execution Engine
   const lastAutoTradeRef = useRef<Record<string, number>>({});

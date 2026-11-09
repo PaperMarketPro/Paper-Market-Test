@@ -24,6 +24,31 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
   const openPositions = React.useMemo(() => positions.filter(p => p.status === 'Open'), [positions]);
   const closedPositions = React.useMemo(() => positions.filter(p => p.status === 'Closed'), [positions]);
 
+  // Aggregate stats dynamically for closed trades
+  const closedTradesStats = React.useMemo(() => {
+    const total = closedPositions.length;
+    const winningTrades = closedPositions.filter(p => (p.realizedPnl || 0) > 0);
+    const losingTrades = closedPositions.filter(p => (p.realizedPnl || 0) < 0);
+    const winRate = total > 0 ? Math.round((winningTrades.length / total) * 100) : 0;
+    const totalRealizedPnl = closedPositions.reduce((sum, p) => sum + (p.realizedPnl || 0), 0);
+    const grossWin = winningTrades.reduce((sum, p) => sum + (p.realizedPnl || 0), 0);
+    const grossLoss = losingTrades.reduce((sum, p) => sum + Math.abs(p.realizedPnl || 0), 0);
+    const avgWin = winningTrades.length > 0 ? grossWin / winningTrades.length : 0;
+    const avgLoss = losingTrades.length > 0 ? grossLoss / losingTrades.length : 0;
+    const expectancy = total > 0 ? totalRealizedPnl / total : 0;
+
+    return {
+      total,
+      winningTrades: winningTrades.length,
+      losingTrades: losingTrades.length,
+      winRate,
+      totalRealizedPnl,
+      avgWin,
+      avgLoss,
+      expectancy
+    };
+  }, [closedPositions]);
+
   // Check if position already has a journal logged
   const isJournaled = React.useCallback((posId: string) => journals.some(j => j.positionId === posId), [journals]);
 
@@ -232,7 +257,58 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
       )}
 
       {activeTab === 'closed' && (
-        <div className="space-y-3">
+        <div className="space-y-4">
+          {/* Closed Trades Summary Card */}
+          <div className="bg-white dark:bg-[#0c1020] border border-slate-200/80 dark:border-white/5 rounded-2xl p-4 md:p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-white/5 pb-3">
+              <div>
+                <span className="text-[10px] font-mono text-slate-500 dark:text-gray-400 uppercase tracking-widest block font-bold">
+                  Trading Win Rate
+                </span>
+                <div className="flex items-baseline gap-2 mt-0.5">
+                  <span className="text-2xl font-display font-extrabold text-blue-600 dark:text-sky-400 font-mono">
+                    {closedTradesStats.winRate}%
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-slate-500 dark:text-gray-400">
+                    ({closedTradesStats.winningTrades}/{closedTradesStats.total} winning trades)
+                  </span>
+                </div>
+              </div>
+              <div className="text-right">
+                <span className="text-[10px] font-mono text-slate-500 dark:text-gray-400 uppercase tracking-widest block font-bold">
+                  Total Realized P&L
+                </span>
+                <span className={`text-xl font-display font-extrabold font-mono mt-0.5 block ${
+                  closedTradesStats.totalRealizedPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                }`}>
+                  {closedTradesStats.totalRealizedPnl >= 0 ? '+' : ''}₹{closedTradesStats.totalRealizedPnl.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pt-1 text-center sm:text-left">
+              <div>
+                <span className="text-[9px] font-mono uppercase text-slate-400 block">Avg Win</span>
+                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                  +₹{closedTradesStats.avgWin.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </span>
+              </div>
+              <div>
+                <span className="text-[9px] font-mono uppercase text-slate-400 block">Avg Loss</span>
+                <span className="text-xs font-bold text-rose-600 dark:text-rose-400 font-mono">
+                  -₹{closedTradesStats.avgLoss.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </span>
+              </div>
+              <div>
+                <span className="text-[9px] font-mono uppercase text-slate-400 block">Expectancy</span>
+                <span className={`text-xs font-bold font-mono ${closedTradesStats.expectancy >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                  {closedTradesStats.expectancy >= 0 ? '+' : ''}₹{closedTradesStats.expectancy.toLocaleString('en-IN', { maximumFractionDigits: 0 })}/trade
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
           {closedPositions.map(pos => {
             const isWin = (pos.realizedPnl || 0) > 0;
             const journalLogged = isJournaled(pos.id);
@@ -291,11 +367,12 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
             );
           })}
 
-          {closedPositions.length === 0 && (
-            <div className="text-center py-12 bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl text-slate-500 dark:text-gray-400 text-xs sm:text-sm shadow-sm">
-              No closed logs found. Complete standard market exits to populate results.
-            </div>
-          )}
+            {closedPositions.length === 0 && (
+              <div className="text-center py-12 bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl text-slate-500 dark:text-gray-400 text-xs sm:text-sm shadow-sm">
+                No closed logs found. Complete standard market exits to populate results.
+              </div>
+            )}
+          </div>
         </div>
       )}
 
