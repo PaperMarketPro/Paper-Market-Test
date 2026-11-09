@@ -527,7 +527,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isPro: false,
       role: 'user',
       llmConfig: {
-        selectedModel: 'gemini-3.6-flash',
+        selectedModel: 'gemini-3.8-flash',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -1278,7 +1278,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Upgrade user to Pro
   const upgradeToPro = () => {
-    setUser(prev => ({ ...prev, isPro: true }));
+    setUser(prev => prev ? ({ ...prev, isPro: true }) : prev);
     pushNotification('Account Upgraded!', 'Congratulations, you have unlocked Paper Market Pro! All premium courses, advanced backtests, and AI reports are now active.', 'badge');
   };
 
@@ -1314,7 +1314,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUser(prev => {
       if (!prev) return null;
       const currentConfig = prev.llmConfig || {
-        selectedModel: 'gemini-3.6-flash',
+        selectedModel: 'gemini-3.8-flash',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -1670,12 +1670,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setOrders(prev => [closeOrder, ...prev].slice(0, 100));
 
-    // Update Virtual Balance
+    // Update Virtual Balance safely
     const exitValue = exitPrice * qty;
-    setUser(prev => ({
+    setUser(prev => prev ? ({
       ...prev,
-      virtualBalance: prev.virtualBalance + (pos.direction === 'Long' ? exitValue : -exitValue)
-    }));
+      virtualBalance: Number((prev.virtualBalance + (pos.direction === 'Long' ? exitValue : -exitValue)).toFixed(2))
+    }) : prev);
 
     // Remove or decrement open position
     setPositions(prev => {

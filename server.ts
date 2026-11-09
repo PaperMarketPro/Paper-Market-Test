@@ -1757,8 +1757,11 @@ function compileTraderProfile(journals: any[] | undefined, positions: any[] | un
 }
 
 function getLLMParameters(llmConfig: any, cognitiveRules: any, defaultModel: string, defaultTemp: number, defaultSystemInstruction: string, traderProfile?: string) {
-  const resolvedDefaultModel = (!defaultModel || defaultModel.includes("3.5-flash") || defaultModel.includes("3.6-flash")) ? "gemini-3.8-flash" : defaultModel;
-  const model = llmConfig?.selectedModel === "gemini-3.1-pro-preview" ? "gemini-3.1-pro-preview" : resolvedDefaultModel;
+  const resolvedDefaultModel = (!defaultModel || defaultModel.includes("3.5-flash") || defaultModel.includes("3.6-flash") || defaultModel.includes("1.5-flash")) ? "gemini-3.8-flash" : defaultModel;
+  let model = llmConfig?.selectedModel || resolvedDefaultModel;
+  if (!model || model.includes("3.5-flash") || model.includes("3.6-flash") || model.includes("1.5-") || model.includes("2.0-") || model === "gemini-pro") {
+    model = "gemini-3.8-flash";
+  }
   const temperature = llmConfig?.temperature !== undefined ? Number(llmConfig.temperature) : defaultTemp;
   
   let systemInstruction = defaultSystemInstruction;
