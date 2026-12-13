@@ -4,8 +4,9 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
-import { useMainApp, useMarketData } from '../store';
+import { useMainApp } from '../store';
 import { getApiUrl } from '../config';
+import { getAiRequestHeaders } from '../utils/aiHeaders';
 import {
   ShieldCheck,
   BrainCircuit,
@@ -13,17 +14,19 @@ import {
   Send,
   RefreshCw,
   ChevronDown,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { Button, Panel, SegmentedControl } from './ui';
 
 export const AICoach: React.FC = React.memo(() => {
   const { insights, journals, positions, updateInsights, user, cognitiveRules } = useMainApp();
-  const { instruments } = useMarketData();
 
   const [activeTab, setActiveTab] = useState<'chat' | 'scorecard'>('chat');
   const [expandedInsightId, setExpandedInsightId] = useState<string | null>(null);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [scorecardError, setScorecardError] = useState<string | null>(null);
   const [dispScore, setDispScore] = useState(82);
   const [riskScore, setRiskScore] = useState(68);
   const [execPrecision, setExecPrecision] = useState(75);
@@ -42,18 +45,22 @@ export const AICoach: React.FC = React.memo(() => {
     },
   ]);
   const [isChatLoading, setIsChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<{ message: string; lastPrompt: string } | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatHistory, isChatLoading]);
+  }, [chatHistory, isChatLoading, chatError]);
 
   const handleTriggerAnalysis = async () => {
+    if (isAnalyzing) return;
     setIsAnalyzing(true);
+    setScorecardError(null);
     try {
+      const headers = await getAiRequestHeaders();
       const res = await fetch(getApiUrl('/api/coach/train-scorecard'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           journals,
           positions,
@@ -69,6 +76,7 @@ export const AICoach: React.FC = React.memo(() => {
       try {
         data = JSON.parse(resText);
       } catch (_) {}
+
       if (res.ok && data.success) {
         setDispScore(data.disciplineScore);
         setRiskScore(data.riskControlScore);
@@ -77,36 +85,44 @@ export const AICoach: React.FC = React.memo(() => {
         if (data.insights && data.insights.length > 0) {
           updateInsights(data.insights);
         }
+      } else {
+        throw new Error(data.error || 'Unable to refresh scorecard right now.');
       }
-    } catch (err) {
-      console.error('Scorecard update failed:', err);
+    } catch (err: any) {
+      setScorecardError(err?.message || 'Scorecard analysis failed. Please try again.');
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  const handleSendMessage = async (msgText?: string) => {
-    const textToSend = msgText || chatInput;
-    if (!textToSend.trim() || isChatLoading) return;
+  const handleSendMessage = async (msgText?: string, isRetry: boolean = false) => {
+    const textToSend = (msgText ?? chatInput).trim();
+    if (!textToSend || isChatLoading) return;
 
-    if (!msgText) setChatInput('');
+    if (!msgText && !isRetry) setChatInput('');
+    setChatError(null);
 
-    const userMsg = {
-      role: 'user' as const,
-      text: textToSend,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
+    const priorHistory = chatHistory;
+    if (!isRetry) {
+      const userMsg = {
+        role: 'user' as const,
+        text: textToSend,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setChatHistory((prev) => [...prev, userMsg]);
+    }
 
-    setChatHistory((prev) => [...prev, userMsg]);
     setIsChatLoading(true);
+    let streamingBubbleAdded = false;
 
     try {
+      const headers = await getAiRequestHeaders();
       const response = await fetch(getApiUrl('/api/coach/chat'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           message: textToSend,
-          history: chatHistory.map((h) => ({
+          history: (isRetry ? priorHistory.slice(0, -1) : priorHistory).map((h) => ({
             role: h.role,
             content: h.text,
           })),
@@ -114,66 +130,120 @@ export const AICoach: React.FC = React.memo(() => {
           cognitiveRules,
           journals,
           positions,
+          stream: true,
         }),
       });
 
-      const responseText = await response.text();
-      let data: any = {};
-      try {
-        data = JSON.parse(responseText);
-      } catch (_) {}
-      if (response.ok && data.text) {
-        setChatHistory((prev) => [
-          ...prev,
-          {
-            role: 'assistant',
-            text: data.text,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          },
-        ]);
+      const contentType = response.headers.get('content-type') || '';
+
+      if (!response.ok) {
+        const errText = await response.text();
+        let errJson: any = {};
+        try {
+          errJson = JSON.parse(errText);
+        } catch (_) {}
+        throw new Error(errJson.error || 'Failed to get a response from AI Coach.');
+      }
+
+      if (contentType.includes('text/event-stream') && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let accumulated = '';
+        const replyTs = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload) continue;
+            try {
+              const evt = JSON.parse(payload);
+              if (evt.error) {
+                throw new Error(evt.error);
+              }
+              if (typeof evt.delta === 'string' && evt.delta.length > 0) {
+                accumulated += evt.delta;
+                if (!streamingBubbleAdded) {
+                  streamingBubbleAdded = true;
+                  setChatHistory((prev) => [
+                    ...prev,
+                    { role: 'assistant', text: accumulated, timestamp: replyTs },
+                  ]);
+                } else {
+                  setChatHistory((prev) => {
+                    const next = [...prev];
+                    if (next.length > 0 && next[next.length - 1].role === 'assistant') {
+                      next[next.length - 1] = { ...next[next.length - 1], text: accumulated };
+                    }
+                    return next;
+                  });
+                }
+              } else if (evt.done && typeof evt.text === 'string' && evt.text.trim()) {
+                accumulated = evt.text;
+                if (!streamingBubbleAdded) {
+                  streamingBubbleAdded = true;
+                  setChatHistory((prev) => [
+                    ...prev,
+                    { role: 'assistant', text: accumulated, timestamp: replyTs },
+                  ]);
+                } else {
+                  setChatHistory((prev) => {
+                    const next = [...prev];
+                    if (next.length > 0 && next[next.length - 1].role === 'assistant') {
+                      next[next.length - 1] = { ...next[next.length - 1], text: accumulated };
+                    }
+                    return next;
+                  });
+                }
+              }
+            } catch (parseErr: any) {
+              if (parseErr instanceof Error && parseErr.message && !parseErr.message.includes('JSON')) {
+                throw parseErr;
+              }
+            }
+          }
+        }
+
+        if (!accumulated.trim()) {
+          throw new Error('AI Coach returned an empty response. Please retry.');
+        }
       } else {
-        throw new Error(data.error || 'Server error');
-      }
-    } catch (_) {
-      const lower = textToSend.toLowerCase();
-      const isHinglish =
-        /\b(mera|meri|mujhe|bhai|kya|aaj|ho|gaya|hogya|karu|batao|kaise|nuksan|ghata|loss)\b/i.test(
-          lower
-        );
-      let fallbackMsg =
-        'Trading is 10% strategy and 90% discipline. Stick to your position sizing rules and never trade without a predefined stop-loss.';
+        const responseText = await response.text();
+        let data: any = {};
+        try {
+          data = JSON.parse(responseText);
+        } catch (_) {}
 
-      if (lower.includes('analyze') || lower.includes('nifty') || lower.includes('reliance')) {
-        const niftySpot = instruments.find((i) => i.symbol === 'NIFTY 50')?.ltp || 25920;
-        const supLow = Math.round((niftySpot * 0.994) / 10) * 10;
-        const supHigh = Math.round((niftySpot * 0.997) / 10) * 10;
-        const resLvl = Math.round((niftySpot * 1.004) / 10) * 10;
-        const slLvl = Math.round((resLvl - 45) / 5) * 5;
-        fallbackMsg = `**Key Technical Setup (Nifty 50 @ ₹${niftySpot.toLocaleString('en-IN', {
-          maximumFractionDigits: 2,
-        })}):**\n• **Support Zone:** ${supLow.toLocaleString('en-IN')} – ${supHigh.toLocaleString(
-          'en-IN'
-        )}\n• **Resistance / Trigger:** ${resLvl.toLocaleString(
-          'en-IN'
-        )}\n• **Action Plan:** Wait for a clean 15-min candle close above ${resLvl.toLocaleString(
-          'en-IN'
-        )} with a strict stop-loss near ${slLvl.toLocaleString('en-IN')} (1:2 Risk-Reward).`;
-      } else if (isHinglish) {
-        fallbackMsg =
-          'Bhai, sabse pehle ek gehra breath lo aur trading screen thodi der ke liye band kar do. Loss ke baad turant revenge trade bilkul mat lena. Capital bachaoge toh kal naya mauka zaroor milega!';
-      } else if (lower.includes('loss') || lower.includes('revenge')) {
-        fallbackMsg =
-          'Step away from the screen for 30 minutes. Taking a loss is part of trading, but trying to win it back immediately leads to oversized mistakes. Protect your remaining capital first.';
+        if (data.text) {
+          setChatHistory((prev) => [
+            ...prev,
+            {
+              role: 'assistant',
+              text: data.text,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            },
+          ]);
+        } else {
+          throw new Error(data.error || 'Unable to parse AI Coach response.');
+        }
       }
-
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          text: fallbackMsg,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
+    } catch (err: any) {
+      if (streamingBubbleAdded) {
+        setChatHistory((prev) => prev.slice(0, -1));
+      }
+      setChatError({
+        message: err?.message || 'Unable to reach AI Coach right now. Please retry.',
+        lastPrompt: textToSend,
+      });
     } finally {
       setIsChatLoading(false);
     }
@@ -182,7 +252,7 @@ export const AICoach: React.FC = React.memo(() => {
   const quickPrompts = [
     {
       label: 'Analyze Nifty Setup',
-      text: 'Analyze Nifty 50 and Reliance support, resistance, and option chain levels.',
+      text: 'Analyze Nifty 50 and Reliance price levels and risk framework.',
     },
     {
       label: 'Stop FOMO',
@@ -242,8 +312,9 @@ export const AICoach: React.FC = React.memo(() => {
               <button
                 key={i}
                 type="button"
+                disabled={isChatLoading}
                 onClick={() => handleSendMessage(prompt.text)}
-                className="bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[var(--brand-primary)] border border-[var(--border-subtle)] rounded-xl p-3 text-left text-xs transition-colors cursor-pointer shadow-[var(--shadow-surface)]"
+                className="bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[var(--brand-primary)] disabled:opacity-50 border border-[var(--border-subtle)] rounded-xl p-3 text-left text-xs transition-colors cursor-pointer shadow-[var(--shadow-surface)]"
               >
                 <span className="font-semibold text-[var(--text-primary)] block truncate">
                   {prompt.label}
@@ -265,7 +336,9 @@ export const AICoach: React.FC = React.memo(() => {
               </div>
               <button
                 type="button"
-                onClick={() =>
+                disabled={isChatLoading}
+                onClick={() => {
+                  setChatError(null);
                   setChatHistory([
                     {
                       role: 'assistant',
@@ -275,9 +348,9 @@ export const AICoach: React.FC = React.memo(() => {
                         minute: '2-digit',
                       }),
                     },
-                  ])
-                }
-                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                  ]);
+                }}
+                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Reset
               </button>
@@ -310,13 +383,32 @@ export const AICoach: React.FC = React.memo(() => {
                 );
               })}
 
-              {isChatLoading && (
+              {isChatLoading && chatHistory[chatHistory.length - 1]?.role === 'user' && (
                 <div className="flex justify-start">
                   <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl px-4 py-2.5 text-xs text-[var(--brand-primary)] font-mono">
                     Coach is thinking...
                   </div>
                 </div>
               )}
+
+              {chatError && (
+                <div className="flex items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-xl px-4 py-3 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{chatError.message}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleSendMessage(chatError.lastPrompt, true)}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </Button>
+                </div>
+              )}
+
               <div ref={chatBottomRef} />
             </div>
 
@@ -371,6 +463,19 @@ export const AICoach: React.FC = React.memo(() => {
                 <span>{isAnalyzing ? 'Updating...' : 'Refresh Score'}</span>
               </Button>
             </div>
+
+            {scorecardError && (
+              <div className="flex items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-xl px-4 py-3 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{scorecardError}</span>
+                </div>
+                <Button variant="secondary" size="sm" onClick={handleTriggerAnalysis}>
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </Button>
+              </div>
+            )}
 
             <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-elevated)]/40 text-center">
               <div className="p-4">

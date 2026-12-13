@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { getApiUrl } from '../../config';
+import { getAiRequestHeaders } from '../../utils/aiHeaders';
 import {
   TrendingUp,
   TrendingDown,
@@ -163,14 +164,15 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
     const [analysisSteps, setAnalysisSteps] = useState<string>('');
 
     const handleRunChartAnalysis = async (customQuestion?: string) => {
+      if (isAnalyzing) return;
       setIsAnalyzing(true);
       setAnalysisResult('');
 
       const steps = [
         'Gathering latest candle tick feeds...',
-        'Calculating Bollinger Band volatility...',
+        'Calculating technical indicator levels...',
         'Auditing custom support & trendlines...',
-        'Analyzing candlestick pattern matches...',
+        'Analyzing candlestick pattern confluence...',
         'Structuring technical confluence review...',
         'Querying AI Quantitative Analyst...',
       ];
@@ -185,11 +187,10 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
       }, 1100);
 
       try {
+        const headers = await getAiRequestHeaders();
         const res = await fetch(getApiUrl('/api/coach/analyze-chart'), {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers,
           body: JSON.stringify({
             symbol,
             timeframe,
@@ -208,14 +209,16 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
         } catch {
           // ignore invalid json
         }
-        setAnalysisResult(data.analysis || 'Analysis failed to load.');
+        if (!res.ok || !data.analysis) {
+          throw new Error(data.error || 'Analysis failed to load.');
+        }
+        setAnalysisResult(data.analysis);
         if (customQuestion === undefined) {
           setAdvisorQuestion('');
         }
-      } catch (e) {
-        console.error(e);
+      } catch (e: any) {
         setAnalysisResult(
-          '### Connection Issue\nFailed to reach the AI Technical Analysis endpoint. Please verify network connectivity.'
+          `### Analysis Unavailable\n${e?.message || 'Failed to reach the AI Technical Analysis endpoint. Please retry.'}`
         );
       } finally {
         clearInterval(stepInterval);

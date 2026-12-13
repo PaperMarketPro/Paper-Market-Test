@@ -6,8 +6,9 @@
 import React, { useState, useEffect } from 'react';
 import { useMainApp } from '../store';
 import { getApiUrl } from '../config';
+import { getAiRequestHeaders } from '../utils/aiHeaders';
 import { Position, EmotionTag, MistakeTag } from '../types';
-import { Plus, Search, Check, Sparkles, BrainCircuit, Bot } from 'lucide-react';
+import { Plus, Search, Check, Sparkles, BrainCircuit, Bot, AlertCircle, RotateCcw } from 'lucide-react';
 import { formatINR, formatSignedINR } from '../utils/currency';
 import { Button, Panel, SegmentedControl, Modal, EmptyState } from './ui';
 
@@ -24,11 +25,21 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
 
   const [selectedPosition, setSelectedPosition] = useState<Position | null>(null);
   const [isAiGenerating, setIsAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [entryReason, setEntryReason] = useState('');
   const [exitReason, setExitReason] = useState('');
   const [emotions, setEmotions] = useState<EmotionTag[]>([]);
   const [mistakes, setMistakes] = useState<MistakeTag[]>([]);
   const [lessons, setLessons] = useState('');
+
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [journalSummary, setJournalSummary] = useState<{
+    summary: string;
+    recurringPatterns: string[];
+    emotionalTriggers: string[];
+    actionableFocus: string;
+  } | null>(null);
 
   const unjournaledPositions = positions.filter(
     (p) => p.status === 'Closed' && !journals.some((j) => j.positionId === p.id)
@@ -75,6 +86,7 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
   const handleCloseModal = () => {
     setShowModal(false);
     setSelectedPosition(null);
+    setAiError(null);
     setEntryReason('');
     setExitReason('');
     setEmotions([]);
@@ -83,14 +95,17 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
   };
 
   const handleAutoFillWithAI = async (pos: Position) => {
+    if (isAiGenerating) return;
     setSelectedPosition(pos);
     setShowModal(true);
     setIsAiGenerating(true);
+    setAiError(null);
 
     try {
+      const headers = await getAiRequestHeaders();
       const res = await fetch(getApiUrl('/api/journal/auto-generate'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           symbol: pos.symbol,
           direction: pos.direction,
@@ -119,21 +134,51 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
         setMistakes(entry.mistakeTags || []);
         setLessons(entry.lessonLearned || '');
       } else {
-        throw new Error('Fallback to heuristic');
+        throw new Error(data.error || 'Failed to generate AI trade journal reflection.');
       }
-    } catch (_) {
-      const isWin = (pos.realizedPnl || 0) >= 0;
-      setEntryReason(`Entered ${pos.direction} on ${pos.symbol} at ${formatINR(pos.entryPrice)} following momentum confirmation.`);
-      setExitReason(
-        isWin
-          ? `Closed at ${formatINR(pos.currentPrice)} to lock in target profit.`
-          : `Exited at ${formatINR(pos.currentPrice)} to respect stop-loss discipline.`
-      );
-      setEmotions(isWin ? ['Disciplined', 'Patient'] : ['Anxious']);
-      setMistakes(isWin ? [] : ['Early Exit']);
-      setLessons(`Stick to predefined stop-loss and target levels on ${pos.symbol} without mid-trade hesitation.`);
+    } catch (err: any) {
+      setAiError(err?.message || 'Unable to generate AI trade reflection. You can retry or fill manually.');
     } finally {
       setIsAiGenerating(false);
+    }
+  };
+
+  const handleSummarizeJournals = async () => {
+    if (isSummarizing || journals.length === 0) return;
+    setIsSummarizing(true);
+    setSummaryError(null);
+
+    try {
+      const headers = await getAiRequestHeaders();
+      const res = await fetch(getApiUrl('/api/journal/summarize'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          journals,
+          llmConfig: user?.llmConfig,
+          cognitiveRules,
+        }),
+      });
+      const resText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(resText);
+      } catch (_) {}
+
+      if (res.ok && data.success && data.summary) {
+        setJournalSummary({
+          summary: data.summary,
+          recurringPatterns: data.recurringPatterns || [],
+          emotionalTriggers: data.emotionalTriggers || [],
+          actionableFocus: data.actionableFocus || '',
+        });
+      } else {
+        throw new Error(data.error || 'Could not summarize journal entries.');
+      }
+    } catch (err: any) {
+      setSummaryError(err?.message || 'Failed to analyze journal patterns. Please retry.');
+    } finally {
+      setIsSummarizing(false);
     }
   };
 
@@ -240,18 +285,102 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
           />
         </div>
 
-        <Button
-          variant="primary"
-          size="md"
-          onClick={() => {
-            setSelectedPosition(unjournaledPositions[0] || null);
-            setShowModal(true);
-          }}
-        >
-          <Plus className="w-4 h-4" />
-          <span>Log Trade</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={isSummarizing || journals.length === 0}
+            onClick={handleSummarizeJournals}
+          >
+            <BrainCircuit className={`w-4 h-4 text-[var(--brand-primary)] ${isSummarizing ? 'animate-pulse' : ''}`} />
+            <span>{isSummarizing ? 'Analyzing...' : 'Analyze Patterns'}</span>
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => {
+              setSelectedPosition(unjournaledPositions[0] || null);
+              setShowModal(true);
+            }}
+          >
+            <Plus className="w-4 h-4" />
+            <span>Log Trade</span>
+          </Button>
+        </div>
       </Panel>
+
+      {/* AI Pattern Review Panel */}
+      {(summaryError || journalSummary) && (
+        <Panel padding="md" className="space-y-3 border-[var(--brand-primary)]/25 bg-[var(--brand-subtle)]/40">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BrainCircuit className="w-4 h-4 text-[var(--brand-primary)]" />
+              <h3 className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
+                AI Journal Pattern Review
+              </h3>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isSummarizing || journals.length === 0}
+              onClick={handleSummarizeJournals}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Refresh</span>
+            </Button>
+          </div>
+
+          {summaryError && (
+            <div className="flex items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-lg px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{summaryError}</span>
+              </div>
+              <Button variant="secondary" size="sm" onClick={handleSummarizeJournals}>
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {journalSummary && (
+            <div className="space-y-3 text-xs">
+              <p className="text-[var(--text-primary)] leading-relaxed">{journalSummary.summary}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3 space-y-1.5">
+                  <span className="font-semibold text-[var(--text-secondary)] block">
+                    Recurring Patterns
+                  </span>
+                  <ul className="space-y-1 text-[var(--text-primary)] list-disc pl-4">
+                    {journalSummary.recurringPatterns.map((p, idx) => (
+                      <li key={idx}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3 space-y-1.5">
+                  <span className="font-semibold text-[var(--text-secondary)] block">
+                    Next Session Focus
+                  </span>
+                  <p className="text-[var(--text-primary)] leading-relaxed">
+                    {journalSummary.actionableFocus}
+                  </p>
+                  {journalSummary.emotionalTriggers.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {journalSummary.emotionalTriggers.map((t, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded bg-[var(--status-warn-bg)] text-[var(--status-warn)] font-medium"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </Panel>
+      )}
 
       {/* Journal Entries List */}
       <div className="space-y-3">
@@ -414,6 +543,22 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
                 </Button>
               )}
             </div>
+
+            {aiError && selectedPosition && (
+              <div className="flex items-center justify-between gap-2 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-lg px-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{aiError}</span>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleAutoFillWithAI(selectedPosition)}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">

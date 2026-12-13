@@ -5,6 +5,8 @@
 
 import React, { useState, useMemo } from 'react';
 import { useMainApp } from '../store';
+import { getApiUrl } from '../config';
+import { getAiRequestHeaders } from '../utils/aiHeaders';
 import {
   IndianRupee,
   Percent,
@@ -19,6 +21,8 @@ import {
   Sparkles,
   Brain,
   Info,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -30,12 +34,21 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { formatINR, formatSignedINR, formatINRCompact, formatPercent } from '../utils/currency';
-import { Panel, SectionHeader, SegmentedControl, EmptyState } from './ui';
+import { Button, Panel, SectionHeader, SegmentedControl, EmptyState } from './ui';
 
 export const Analytics: React.FC = React.memo(() => {
-  const { positions, journals, user } = useMainApp();
+  const { positions, journals, user, cognitiveRules } = useMainApp();
   const [timeframe, setTimeframe] = useState<'All' | 'Month' | 'Week'>('All');
   const [assetFilter, setAssetFilter] = useState<'All' | 'Equity' | 'FnO'>('All');
+
+  const [isAiReviewing, setIsAiReviewing] = useState(false);
+  const [aiReviewError, setAiReviewError] = useState<string | null>(null);
+  const [aiReview, setAiReview] = useState<{
+    executiveSummary: string;
+    strengths: string[];
+    improvementAreas: string[];
+    nextSessionFocus: string;
+  } | null>(null);
 
   const closedTrades = useMemo(() => {
     let filtered = positions.filter((p) => p.status === 'Closed');
@@ -232,6 +245,49 @@ export const Analytics: React.FC = React.memo(() => {
       'Continue tagging your trades consistently to surface reliable patterns across emotional states.'
     );
   }, [psychologyInsights]);
+
+  const handleGeneratePerformanceReview = async () => {
+    if (isAiReviewing || metrics.totalTrades === 0) return;
+    setIsAiReviewing(true);
+    setAiReviewError(null);
+
+    try {
+      const headers = await getAiRequestHeaders();
+      const res = await fetch(getApiUrl('/api/analytics/insights'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          metrics,
+          directionStats: directionData,
+          emotionCorrelations: psychologyInsights,
+          timeframe,
+          assetFilter,
+          llmConfig: user?.llmConfig,
+          cognitiveRules,
+        }),
+      });
+      const resText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(resText);
+      } catch (_) {}
+
+      if (res.ok && data.success && data.executiveSummary) {
+        setAiReview({
+          executiveSummary: data.executiveSummary,
+          strengths: data.strengths || [],
+          improvementAreas: data.improvementAreas || [],
+          nextSessionFocus: data.nextSessionFocus || '',
+        });
+      } else {
+        throw new Error(data.error || 'Could not generate AI performance review.');
+      }
+    } catch (err: any) {
+      setAiReviewError(err?.message || 'Failed to generate AI performance analysis. Please retry.');
+    } finally {
+      setIsAiReviewing(false);
+    }
+  };
 
   return (
     <div className="space-y-6 w-full" id="analytics-page">
@@ -718,6 +774,91 @@ export const Analytics: React.FC = React.memo(() => {
           </div>
         </Panel>
       </div>
+
+      {/* AI Performance Review (Explains verified computed metrics) */}
+      <Panel padding="md" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
+            <div>
+              <h4 className="text-sm font-semibold text-[var(--text-primary)]">
+                AI Performance Review
+              </h4>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Qualitative assessment grounded strictly in your computed statistics above
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={isAiReviewing || metrics.totalTrades === 0}
+            onClick={handleGeneratePerformanceReview}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{isAiReviewing ? 'Analyzing...' : aiReview ? 'Refresh Review' : 'Explain My Performance'}</span>
+          </Button>
+        </div>
+
+        {metrics.totalTrades === 0 && (
+          <EmptyState
+            title="No closed trades to analyze"
+            description="Complete at least one paper trade in this filter window to generate an AI performance review."
+            icon={<BarChart2 className="w-5 h-5" />}
+          />
+        )}
+
+        {aiReviewError && (
+          <div className="flex items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-xl px-4 py-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{aiReviewError}</span>
+            </div>
+            <Button variant="secondary" size="sm" onClick={handleGeneratePerformanceReview}>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </Button>
+          </div>
+        )}
+
+        {aiReview && (
+          <div className="space-y-3 text-xs">
+            <p className="text-[var(--text-primary)] leading-relaxed bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] rounded-xl p-3.5">
+              {aiReview.executiveSummary}
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {aiReview.strengths.length > 0 && (
+                <div className="bg-[var(--status-bull-bg)] border border-[var(--status-bull)]/15 rounded-xl p-3.5 space-y-1.5">
+                  <span className="font-semibold text-[var(--status-bull)] block">Observed Strengths</span>
+                  <ul className="list-disc pl-4 space-y-1 text-[var(--text-primary)]">
+                    {aiReview.strengths.map((s, idx) => (
+                      <li key={idx}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiReview.improvementAreas.length > 0 && (
+                <div className="bg-[var(--status-warn-bg)] border border-[var(--status-warn)]/15 rounded-xl p-3.5 space-y-1.5">
+                  <span className="font-semibold text-[var(--status-warn)] block">Areas to Tighten</span>
+                  <ul className="list-disc pl-4 space-y-1 text-[var(--text-primary)]">
+                    {aiReview.improvementAreas.map((a, idx) => (
+                      <li key={idx}>{a}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            {aiReview.nextSessionFocus && (
+              <div className="bg-[var(--brand-subtle)] border border-[var(--brand-primary)]/20 rounded-xl p-3.5">
+                <span className="font-semibold text-[var(--brand-primary)] block mb-0.5">
+                  Next Session Priority
+                </span>
+                <p className="text-[var(--text-primary)] leading-relaxed">{aiReview.nextSessionFocus}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </Panel>
     </div>
   );
 });

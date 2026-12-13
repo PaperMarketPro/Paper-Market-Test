@@ -9,6 +9,7 @@ import { INITIAL_INSTRUMENTS, MOCK_OPTION_CHAIN, INITIAL_POSITIONS, CLOSED_POSIT
 import { auth, db } from './firebase';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { getAiRequestHeaders } from './utils/aiHeaders';
 
 interface AppNotification {
   id: string;
@@ -386,7 +387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 isPro: false,
                 role: 'user',
                 llmConfig: {
-                  selectedModel: 'gemini-4-hydrogen',
+                  selectedModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
                   temperature: 0.6,
                   systemPersona: 'Market Veteran',
                   customGrounding: '',
@@ -551,7 +552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isPro: false,
       role: 'user',
       llmConfig: {
-        selectedModel: 'gemini-4-hydrogen',
+        selectedModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -657,7 +658,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isPro: false,
       role: 'user',
       llmConfig: {
-        selectedModel: 'gemini-4-hydrogen',
+        selectedModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -1481,7 +1482,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUser(prev => {
       if (!prev) return null;
       const currentConfig = prev.llmConfig || {
-        selectedModel: 'gemini-4-hydrogen',
+        selectedModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -1931,13 +1932,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         pushNotification(
           'AI Auto-Journaling',
-          `Gemini is compiling behavioral diagnostics for your ${closedPos.symbol} trade...`,
+          `Analyzing execution and behavioral notes for your ${closedPos.symbol} trade...`,
           'coach'
         );
 
+        const headers = await getAiRequestHeaders();
         const res = await fetch(getApiUrl('/api/journal/auto-generate'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             symbol: closedPos.symbol,
             direction: closedPos.direction,
@@ -2106,9 +2108,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetSymbol = symbolOverride || selectedAssetSymbol || 'NIFTY 50';
 
     try {
+      const headers = await getAiRequestHeaders();
       const res = await fetch(getApiUrl("/api/strategy/backtest"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           strategy: strat,
           symbol: targetSymbol,

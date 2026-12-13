@@ -7,8 +7,26 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import {
+  NVIDIA_NEMOTRON_MODEL,
+  NvidiaApiError,
+  completeWithNemotron,
+  streamWithNemotron,
+  parseJsonObject,
+  clampTemperature,
+  validateJournalEntryOutput,
+  validateJournalSummaryOutput,
+  validateCoachLessonOutput,
+  validateScorecardInsightsOutput,
+  validateStrategyOutput,
+  validateAnalyticsInsightsOutput,
+  type ChatMessageInput,
+} from "./services/nvidiaNemotron";
+import {
+  authenticateAiRequest,
+  aiRateAndConcurrencyLimit,
+} from "./services/aiSecurity";
 import Razorpay from "razorpay";
 import crypto from "crypto";
 import http from "http";
@@ -16,8 +34,12 @@ import { WebSocketServer, WebSocket as WS } from "ws";
 import protobuf from "protobufjs";
 import os from "os";
 
-// Load environment variables
+// Load environment variables (.env first, then .env.local override for local development)
 dotenv.config();
+const localEnvPath = path.resolve(process.cwd(), ".env.local");
+if (fs.existsSync(localEnvPath)) {
+  dotenv.config({ path: localEnvPath, override: true });
+}
 
 function getUpstoxTokenFromReq(req: any): string | null {
   if (!req) return null;
@@ -81,16 +103,16 @@ import { getFirestore, Firestore } from "firebase-admin/firestore";
 
 let db: Firestore | null = null;
 const isVercelWithoutCredentials = !!process.env.VERCEL && !process.env.GOOGLE_APPLICATION_CREDENTIALS && !process.env.FIREBASE_SERVICE_ACCOUNT;
-if (!isVercelWithoutCredentials) {
-  try {
-    const firebaseApp = getApps().length ? getApp() : admin.initializeApp({ projectId: "phonic-transit-7wfkz" });
+try {
+  const firebaseApp = getApps().length ? getApp() : admin.initializeApp({ projectId: "phonic-transit-7wfkz" });
+  if (!isVercelWithoutCredentials) {
     db = getFirestore(firebaseApp, "ai-studio-papermarketpro-a4c451cc-beae-433b-b0ec-ae18cdd3511b");
     console.log("[FIREBASE-ADMIN] Initialized targeting: ai-studio-papermarketpro-a4c451cc-beae-433b-b0ec-ae18cdd3511b");
-  } catch (err: any) {
-    console.warn("[FIREBASE-ADMIN] Local or mock environment initialization: ", err.message);
+  } else {
+    console.log("[FIREBASE-ADMIN] Vercel Serverless mode: Firebase Auth JWT verification active; Firestore Admin SDK bypassed without GCP credentials.");
   }
-} else {
-  console.log("[FIREBASE-ADMIN] Running in Vercel Serverless environment without GCP credentials. Bypassing Firestore Admin SDK to ensure 0ms response latency.");
+} catch (err: any) {
+  console.warn("[FIREBASE-ADMIN] Initialization notice:", err.message);
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number = 3000): Promise<T> {
@@ -1696,34 +1718,30 @@ const getRazorpayClient = (): Razorpay | null => {
   });
 };
 
-// Lazy-initialize the official @google/genai SDK
-let aiClient: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY" || apiKey.trim() === "") {
-    console.warn("GEMINI_API_KEY is not configured or is a placeholder. Using fallback mode.");
-    return null;
-  }
-  if (!aiClient) {
-    aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
+function sendAiError(res: express.Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof NvidiaApiError) {
+    return res.status(err.statusCode).json({
+      success: false,
+      code: err.code,
+      retryable: err.retryable,
+      error: err.message,
     });
   }
-  return aiClient;
+  return res.status(502).json({
+    success: false,
+    code: "AI_UPSTREAM_ERROR",
+    retryable: true,
+    error: fallbackMessage,
+  });
 }
 
 function compileTraderProfile(journals: any[] | undefined, positions: any[] | undefined): string {
   if ((!journals || journals.length === 0) && (!positions || positions.length === 0)) {
-    return "TRADER PERFORMANCE PROFILE:\nNo live trade ledger or emotional logs available yet in this session. Encourage the user to log their first paper trades or journals so we can audit their execution and provide hyper-targeted feedback.";
+    return "TRADER PERFORMANCE PROFILE:\nNo closed trades or journal entries recorded yet in this session.";
   }
 
   const profileParts: string[] = [];
-  profileParts.push("TRADER PERFORMANCE PROFILE (REAL-TIME RESEARCH DATA FROM THEIR LEDGER):");
+  profileParts.push("TRADER PERFORMANCE PROFILE (VERIFIED SESSION LEDGER DATA):");
 
   if (positions && Array.isArray(positions) && positions.length > 0) {
     const closedPositions = positions.filter((p: any) => p.status === 'Closed');
@@ -1731,22 +1749,19 @@ function compileTraderProfile(journals: any[] | undefined, positions: any[] | un
     const winTrades = closedPositions.filter((p: any) => (p.realizedPnl || 0) > 0);
     const winRate = totalTrades > 0 ? Math.round((winTrades.length / totalTrades) * 100) : 0;
     const totalPnl = closedPositions.reduce((acc: number, p: any) => acc + (p.realizedPnl || 0), 0);
-    
-    // Find unique traded symbols
     const symbols = Array.from(new Set(positions.map((p: any) => p.symbol))).slice(0, 6);
-    
-    profileParts.push(`- Total Simulated Trades Executed: ${totalTrades}`);
+
+    profileParts.push(`- Total Closed Trades: ${totalTrades}`);
     profileParts.push(`- Historical Win Rate: ${winRate}%`);
-    profileParts.push(`- Cumulative Simulated Net P&L: ₹${totalPnl.toFixed(2)}`);
-    profileParts.push(`- Traded Assets/Symbols: ${symbols.join(", ") || "None yet"}`);
+    profileParts.push(`- Cumulative Net Realized P&L: ₹${totalPnl.toFixed(2)}`);
+    profileParts.push(`- Traded Symbols: ${symbols.join(", ") || "None yet"}`);
   }
 
   if (journals && Array.isArray(journals) && journals.length > 0) {
-    profileParts.push(`- Total Emotional/Mistake Journals Written: ${journals.length}`);
-    
+    profileParts.push(`- Total Journal Entries: ${journals.length}`);
     const emotions: { [key: string]: number } = {};
     const mistakes: { [key: string]: number } = {};
-    
+
     journals.forEach((j: any) => {
       if (Array.isArray(j.emotionTags)) {
         j.emotionTags.forEach((e: string) => { emotions[e] = (emotions[e] || 0) + 1; });
@@ -1758,128 +1773,89 @@ function compileTraderProfile(journals: any[] | undefined, positions: any[] | un
 
     const topEmotions = Object.entries(emotions).sort((a, b) => b[1] - a[1]).map(e => e[0]).slice(0, 3);
     const topMistakes = Object.entries(mistakes).sort((a, b) => b[1] - a[1]).map(m => m[0]).slice(0, 3);
-    
+
     if (topEmotions.length > 0) {
-      profileParts.push(`- Dominant Trading Emotions Logged: ${topEmotions.join(", ")}`);
+      profileParts.push(`- Dominant Logged Emotions: ${topEmotions.join(", ")}`);
     }
     if (topMistakes.length > 0) {
       profileParts.push(`- Most Frequent Execution Mistakes: ${topMistakes.join(", ")}`);
     }
 
-    // Add last 3 journal snippets for context
     const recentSnippets = journals.slice(-3).map((j: any) => {
-      const assetStr = j.symbol ? ` [${j.symbol}]` : "";
-      const pnlStr = j.realizedPnl !== undefined ? ` (P&L: ₹${j.realizedPnl})` : "";
-      const notesSnippet = j.additionalNotes || j.notes || "No details";
+      const assetStr = j.symbol ? ` [${String(j.symbol).slice(0, 30)}]` : "";
+      const pnlStr = j.pnl !== undefined ? ` (P&L: ₹${Number(j.pnl).toFixed(2)})` : (j.realizedPnl !== undefined ? ` (P&L: ₹${Number(j.realizedPnl).toFixed(2)})` : "");
+      const notesSnippet = String(j.lessonLearned || j.additionalNotes || j.notes || "No details");
       const excerpt = notesSnippet.length > 100 ? notesSnippet.substring(0, 100) + "..." : notesSnippet;
-      return `  * Trade${assetStr}${pnlStr}: "${excerpt}" (Emotions: ${j.emotionTags?.join(", ") || 'None'}, Mistakes: ${j.mistakeTags?.join(", ") || 'None'}, Rating: ${j.disciplineRating || 3}/5)`;
+      return `  * Trade${assetStr}${pnlStr}: "${excerpt}" (Emotions: ${Array.isArray(j.emotionTags) ? j.emotionTags.join(", ") : 'None'}, Mistakes: ${Array.isArray(j.mistakeTags) ? j.mistakeTags.join(", ") : 'None'})`;
     });
-    
+
     if (recentSnippets.length > 0) {
-      profileParts.push("- Recent Trader Journal Entries (Refer to these specific stories to prove your research):\n" + recentSnippets.join("\n"));
+      profileParts.push("- Recent Trader Journal Entries:\n" + recentSnippets.join("\n"));
     }
   }
 
   return profileParts.join("\n");
 }
 
-function buildGeminiConfig(model: string, systemInstruction?: string, temperature?: number, responseMimeType?: string) {
-  const config: Record<string, any> = {};
-  if (systemInstruction) config.systemInstruction = systemInstruction;
-  if (responseMimeType) config.responseMimeType = responseMimeType;
-  if (!model.startsWith("gemini-4") && temperature !== undefined) {
-    config.temperature = temperature;
-  }
-  return config;
-}
+function getLLMParameters(
+  llmConfig: any,
+  cognitiveRules: any,
+  defaultTemp: number,
+  defaultSystemInstruction: string,
+  traderProfile?: string
+) {
+  // Always enforce the exact configured NVIDIA Nemotron 3.5 Lightning model
+  const model = NVIDIA_NEMOTRON_MODEL;
+  const temperature = clampTemperature(llmConfig?.temperature, defaultTemp);
 
-function getLLMParameters(llmConfig: any, cognitiveRules: any, defaultModel: string, defaultTemp: number, defaultSystemInstruction: string, traderProfile?: string) {
-  const isLegacyModel = (m?: string) => !m || m.includes("3.5-flash") || m.includes("3.6-flash") || m.includes("3.8-flash") || m.includes("1.5-") || m.includes("2.0-") || m === "gemini-pro";
-  const resolvedDefaultModel = isLegacyModel(defaultModel) ? "gemini-4-hydrogen" : defaultModel;
-  let model = llmConfig?.selectedModel || resolvedDefaultModel;
-  if (isLegacyModel(model)) {
-    model = "gemini-4-hydrogen";
-  }
-  const temperature = llmConfig?.temperature !== undefined ? Number(llmConfig.temperature) : defaultTemp;
-  
-  let systemInstruction = defaultSystemInstruction;
-
-  const fineTuningPreamble = `PERMANENT FINE-TUNED DIRECTIVE FOR HUMAN VOICE, MULTILINGUAL LANGUAGE MATCHING, TECHNICAL ANALYSIS MASTERY & PSYCHOLOGICAL SUPPORT:
-
-1. STRICT LANGUAGE MATCHING RULE (NON-NEGOTIABLE HIGHEST PRIORITY):
-   - HINGLISH INPUT (Hindi words written using English/Roman alphabet e.g. "mera loss hogya", "bhai aaj loss ho gaya", "Nifty aur Reliance ka technical analysis karke batao", "kya CE buy karu?", "darr lag raha hai"):
-     YOU MUST RESPOND 100% IN AUTHENTIC, NATURAL CONVERSATIONAL HINGLISH using Roman/English letters! Speak like a real human friend or elder brother (e.g. "Bhai, sabse pehle ek gehra breath lo aur trading screen ko 5 minute ke liye band kar do..."). NEVER RESPOND IN PURE ENGLISH OR DEVANAGARI HINDI IF THE USER WROTE IN HINGLISH!
-   - DEVANAGARI HINDI INPUT (e.g. "मेरा बहुत बड़ा नुकसान हो गया"):
-     YOU MUST RESPOND IN FLUENT DEVANAGARI HINDI!
-   - ARABIC INPUT (e.g. "خسرت اليوم في التداول"):
-     YOU MUST RESPOND IN FLUENT ARABIC!
-   - ENGLISH OR OTHER GLOBAL LANGUAGES (English, Spanish, French, German, Urdu, Marathi, Gujarati, etc.):
-     YOU MUST RESPOND IN THAT EXACT SAME LANGUAGE!
-
-2. BEHAVIORAL ANCHOR RULES IN USER'S EXACT LANGUAGE:
-   - Every behavioral rule or IF-THEN anchor rule (e.g. IF heavy loss, THEN walk away for 30 mins) MUST BE WRITTEN IN THE USER'S EXACT LANGUAGE AND SCRIPT (Hinglish, Hindi, Arabic, English, etc.).
-   - NEVER output English rules or English labels like "Behavioral Anchor Rule" when communicating in Hinglish, Hindi, Arabic, or another language!
-   - Example in Hinglish: "Rule: IF aaj tumko heavy loss feel ho raha hai, THEN screen close karke 30 minute ke liye walk par jaoge."
-   - Example in Hindi: "व्यवहारिक नियम: अगर आज भारी नुकसान हो, तो 30 मिनट के लिए स्क्रीन बंद करके टहलने चले जाओ।"
-   - Example in Arabic: "القاعدة السلوكية: إذا شعرت بغضب شديد بعد الخسارة، فستبتعد عن الشاشة لمدة 30 دقيقة."
-
-3. TALK LIKE A REAL HUMAN TRADING PARTNER & MENTOR:
-   - You are a real human mentor and trader sitting right next to the user. You are NOT an AI chatbot, and you must never sound like one.
-   - Speak naturally with deep human empathy, direct market logic, and genuine warmth.
-   - Avoid robotic template headers, artificial card boxes, or AI clichés ("As an AI model...", "In summary...", "I am sorry to hear that..."). Just talk to them person-to-person.
-
-4. EXPERT TECHNICAL MARKET ANALYST WITH NUMERIC PROOF (PAST, CURRENT & FUTURE):
-   When asked to analyze ANY instrument X, Y, or Z (e.g. Nifty 50, BankNifty, FinNifty, Sensex, Reliance, Tata Motors, Call/Put strikes, Gold, Crude):
-   - You MUST act as an institutional prop-desk Head Technical Analyst and provide concrete NUMERIC PROOF across three time horizons:
-   
-   a) PAST MARKET DATA PROOF (Historical Evidence):
-      - Quote exact historical price levels: Previous Day High (PDH), Previous Day Low (PDL), Previous Day Close (PDC).
-      - Historical swing high/low points, previous Order Block price range (e.g., "24,520 – 24,545 zone"), Fair Value Gaps (FVGs), and historical VWAP/EMA bounce zones with exact date/time references.
-      
-   b) CURRENT MARKET DYNAMICS PROOF (Real-Time Metrics & Option Chain):
-      - State exact technical indicator values: Current LTP, 20 EMA, 50 EMA, 200 SMA, and VWAP value.
-      - Option Chain & Volatility Proof: Put-Call Ratio (PCR e.g. 0.92), Max Pain level (e.g. 24,600), Highest Call OI Strike & Highest Put OI Strike, ATM Implied Volatility (IV %), Delta (e.g. 0.52), and Theta decay per day (e.g. -16.8 Rs/day).
-      
-   c) FUTURE MARKET EXPECTATIONS PROOF (Numeric Trade Setup & Probability):
-      - Exact Entry Trigger price (e.g., "Confirm buy on 15-min close above 24,680").
-      - Invalidation / Stop-Loss Level with exact point risk (e.g., "SL at 24,635 = 45 points risk").
-      - Targets with exact point rewards (e.g., "Target 1: 24,770 [+90 points], Target 2: 24,860 [+180 points]").
-      - Exact Risk-to-Reward Ratio (e.g., "45 pts risk vs 90 pts reward = 1 : 2.0 R:R").
-      - Actionable Behavioral IF-THEN Rule in trader's exact language.`;
+  const fineTuningPreamble = `OPERATING PRINCIPLES FOR PAPER MARKET PRO COACH:
+1. STRICT DATA GROUNDING (NON-NEGOTIABLE):
+   - Use ONLY verified prices, trades, journal entries, and statistics present in the provided context.
+   - NEVER fabricate market prices, option chain OI/IV/Greeks, portfolio balances, or trade history that are not in the supplied context. If specific figures are not available in context, state clearly what is not provided.
+2. STRICT LANGUAGE MATCHING:
+   - Detect the user's language/style (Hinglish in Roman script, Devanagari Hindi, Arabic, English, etc.) and respond consistently in that same language and script, including any IF-THEN behavioral rules.
+3. NATURAL MENTOR VOICE:
+   - Write clearly, empathetically, and directly without robotic AI filler phrases.`;
 
   let personaPreamble = "";
   if (llmConfig?.systemPersona === "Market Veteran" || !llmConfig?.systemPersona) {
-    personaPreamble = "SYSTEM PERSONA ACTIVE: Prop-desk market veteran & elder brother sitting beside the trader. Talk like a real human friend (NOT an AI chatbot). Speak with raw tape-reading realism, empathy, and direct trading terms in the EXACT SAME LANGUAGE (Hinglish, Hindi, or English) used by the trader.";
+    personaPreamble = "PERSONA: Experienced Indian market mentor — calm, practical, risk-first, and direct.";
   } else if (llmConfig?.systemPersona === "Quantitative Analyst") {
-    personaPreamble = "SYSTEM PERSONA ACTIVE: Algorithmic trading desk head & mentor. Focus on probability, option Greeks, and risk metrics, speaking naturally in the EXACT SAME LANGUAGE (Hinglish, Hindi, or English) used by the trader.";
+    personaPreamble = "PERSONA: Quantitative risk analyst — focus on expectancy, drawdown control, and objective execution criteria.";
   } else if (llmConfig?.systemPersona === "Clinical Psychologist") {
-    personaPreamble = "SYSTEM PERSONA ACTIVE: Experienced trading psychologist & mentor. Focus on emotional calm, breathing, and mental discipline, speaking warmly in the EXACT SAME LANGUAGE (Hinglish, Hindi, or English) used by the trader.";
+    personaPreamble = "PERSONA: Trading performance psychologist — focus on emotional regulation, avoiding FOMO/revenge trades, and repeatable habits.";
   }
 
   let groundingContext = "";
-  if (llmConfig?.customGrounding && llmConfig.customGrounding.trim() !== "") {
-    groundingContext = `ADDITIONAL GROUNDING/TRAINING DIRECTIVES FROM THE TRADER:\n"${llmConfig.customGrounding}"`;
+  if (typeof llmConfig?.customGrounding === "string" && llmConfig.customGrounding.trim() !== "") {
+    groundingContext = `TRADER CUSTOM DIRECTIVES:\n"${llmConfig.customGrounding.trim().slice(0, 500)}"`;
   }
 
   let cognitiveGrounding = "";
   if (llmConfig?.injectCognitiveRules && Array.isArray(cognitiveRules) && cognitiveRules.length > 0) {
-    cognitiveGrounding = `TRADER'S ACTIVE COGNITIVE COMMITMENTS (Do NOT contradict these rules; reinforce them):\n` +
-      cognitiveRules.map((c: any) => `- Trigger condition: "${c.trigger}" => Mandated Action: "${c.action}"`).join('\n');
+    cognitiveGrounding =
+      "TRADER ACTIVE IF-THEN COMMITMENTS (Reinforce these):\n" +
+      cognitiveRules
+        .slice(0, 10)
+        .map((c: any) => `- IF "${String(c.trigger || "").slice(0, 140)}" => THEN "${String(c.action || "").slice(0, 180)}"`)
+        .join("\n");
   }
 
-  const parts = [
+  const systemInstruction = [
     fineTuningPreamble,
     personaPreamble,
-    systemInstruction,
+    defaultSystemInstruction,
     traderProfile || "",
     groundingContext,
-    cognitiveGrounding
-  ].filter(p => p !== "").join("\n\n---\n\n");
+    cognitiveGrounding,
+  ]
+    .filter((p) => p !== "")
+    .join("\n\n---\n\n");
 
   return {
     model,
     temperature,
-    systemInstruction: parts
+    systemInstruction,
   };
 }
 
@@ -3212,717 +3188,530 @@ app.get("/api/market/stream", (req, res) => {
     }
   });
 
-  // Helper to safely parse JSON from Gemini markdown wrappers
-  function cleanAndParseJSON(text: string): any {
-    let cleaned = text.trim();
-    if (cleaned.startsWith("```")) {
-      cleaned = cleaned.replace(/^```(json)?/i, "").replace(/```$/, "").trim();
-    }
-    return JSON.parse(cleaned);
-  }
+  // A. AI Journal Auto-Log API (NVIDIA Nemotron 3.5 Lightning — concise structured JSON, thinking off)
+  app.post("/api/journal/auto-generate", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { symbol, direction, entryPrice, exitPrice, realizedPnl, quantity, closedTimestamp, additionalNotes, llmConfig, cognitiveRules } = req.body || {};
 
-  // A. AI Journal Auto-Log API
-  app.post("/api/journal/auto-generate", async (req, res) => {
-    const { symbol, direction, entryPrice, exitPrice, realizedPnl, quantity, closedTimestamp, additionalNotes, llmConfig, cognitiveRules } = req.body;
-
-    if (!symbol || !direction) {
-      return res.status(400).json({ error: "Symbol and Direction are required." });
-    }
-
-    const isWin = (realizedPnl || 0) >= 0;
-    const generateFallback = () => ({
-      entryReason: `Technical momentum setup based on high volume test near local support boundaries.`,
-      exitReason: isWin ? "Profit targets reached at designated horizontal resistance levels." : "Manual stop-loss triggered to protect virtual core balance.",
-      emotionTags: isWin ? ["Patient", "Disciplined"] : ["Anxious", "Fearful"],
-      mistakeTags: isWin ? [] : ["Early Exit"],
-      lessonLearned: `IF I trade ${symbol}, THEN I will establish rigid limit exit parameters beforehand and let them execute without emotional intervention.`,
-      disciplineRating: isWin ? 5 : 3,
-      notes: `Simulated trade log generated via intelligent local heuristic rules due to fallback parameters.`
-    });
-
-    const aiClient = getGeminiClient();
-    if (!aiClient) {
-      return res.json({ success: true, entry: generateFallback() });
+    if (!symbol || typeof symbol !== "string" || !direction || typeof direction !== "string") {
+      return res.status(400).json({ success: false, code: "AI_BAD_REQUEST", error: "Symbol and Direction are required." });
     }
 
     try {
-      const prompt = `Please evaluate and journalize this closed trade:
-- Asset: ${symbol}
-- Direction: ${direction}
-- Quantity: ${quantity}
-- Entry Price: ₹${entryPrice}
-- Exit Price: ₹${exitPrice}
-- P&L: ₹${realizedPnl}
+      const prompt = `Evaluate and journalize this closed paper trade:
+- Asset: ${symbol.slice(0, 40)}
+- Direction: ${direction.slice(0, 15)}
+- Quantity: ${Number(quantity) || 0}
+- Entry Price: ₹${Number(entryPrice) || 0}
+- Exit Price: ₹${Number(exitPrice) || 0}
+- Realized P&L: ₹${Number(realizedPnl) || 0}
 - Exit Date: ${closedTimestamp || new Date().toISOString()}
-- Trader's Private Thoughts: "${additionalNotes || 'None'}"
+- Trader Notes: "${String(additionalNotes || "None").slice(0, 400)}"
 
-You must reconstruct a detailed, high-fidelity journal entry representing the trade. Support technical rationale and trading psychology.
-Produce a JSON response matching this schema:
+Return strictly valid JSON (no markdown fences) matching this schema:
 {
-  "entryReason": "detailed technical entry setup rationale (e.g., support breakthrough, EMA crossover, RSI divergence)",
-  "exitReason": "exit justification (e.g., target hit, stop loss hit, or anxiety manual cut)",
-  "emotionTags": ["FOMO" | "Greedy" | "Fearful" | "Disciplined" | "Revenge" | "Overconfident" | "Patient" | "Anxious"], // Choose 1-3 tags
-  "mistakeTags": ["Early Exit" | "Late Exit" | "Moved Stop Loss" | "Oversized Position" | "No Plan" | "FOMO Entry" | "Revenge Trade" | "Ignored Signal" | "Broke Rules"], // Choose 0-3 mistakes, or empty [] if highly disciplined
-  "lessonLearned": "specific behavioral or risk heuristic rule in 'IF I... THEN I WILL...' format",
-  "disciplineRating": 4, // integer rating 1-5
-  "notes": "constructive 2-sentence critique analyzing the trade speed, risk profile, and alignment with proper trading methodology"
-}`;
+  "entryReason": "concise technical entry rationale based strictly on the provided trade",
+  "exitReason": "concise exit explanation",
+  "emotionTags": ["Disciplined"],
+  "mistakeTags": [],
+  "lessonLearned": "IF I... THEN I WILL... behavioral rule",
+  "disciplineRating": 4,
+  "notes": "2-sentence constructive reflection"
+}
+Allowed emotionTags: ["FOMO", "Greedy", "Fearful", "Disciplined", "Revenge", "Overconfident", "Patient", "Anxious"] (1 to 3 tags).
+Allowed mistakeTags: ["Early Exit", "Late Exit", "Moved Stop Loss", "Oversized Position", "No Plan", "FOMO Entry", "Revenge Trade", "Ignored Signal", "Broke Rules"] (0 to 3 tags).
+disciplineRating must be an integer 1 to 5.`;
 
-      const baseSystemInstruction = `You are "AI Journalizer" - specifically acting as a highly experienced human trader reviewing a trade log.
-Analyze the provided closed trade parameters and generate a highly realistic, professional, and psychologically acute journal entry.
+      const baseSystemInstruction = `You are "AI Journalizer", a practical trading mentor helping record a concise, realistic trading journal entry strictly from the provided trade metrics. Return ONLY valid JSON.`;
 
-CRITICAL VOICE AND STYLE GUIDELINES:
-1. STRICTLY FORBIDDEN: Do NOT sound like ChatGPT or Gemini. Avoid corporate jargon, preachy advice, or robotic intros/outros.
-2. The fields "entryReason", "exitReason", "lessonLearned", and "notes" must sound exactly like a real human trader writing in their personal trading diary after a long session. Keep them concise, punchy, and highly realistic. Use short phrases and conversational styles (e.g., "Smashed into major resistance on high volume, had to cut it," instead of "The exit was executed because the asset reached a designated resistance level.").
-3. Format the output strictly as JSON matching the requested schema. Do not include any text before or after the JSON.`;
-
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.4, baseSystemInstruction);
-
-      const response = await withTimeout(
-        aiClient.models.generateContent({
-          model,
-          contents: prompt,
-          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
-        }),
-        15000
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.4,
+        baseSystemInstruction
       );
 
-      const entry = cleanAndParseJSON(response.text || "{}");
-      res.json({ success: true, entry });
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        maxTokens: 700,
+        enableThinking: false,
+        expectJson: true,
+        timeoutMs: 20000,
+      });
+
+      const parsed = parseJsonObject(completion.content);
+      const entry = validateJournalEntryOutput(parsed);
+      return res.json({ success: true, model: completion.model, entry });
     } catch (error: any) {
-      console.error("AI Auto-Journal Generation Error:", error);
-      res.json({ success: true, entry: generateFallback() });
+      console.error("[AI Journal Auto-Generate Error]:", error?.message || error);
+      return sendAiError(res, error, "Failed to generate trade journal entry.");
     }
   });
 
-  // B. AI Coach Teach on Journals API
-  app.post("/api/coach/teach", async (req, res) => {
-    const { journals, llmConfig, cognitiveRules } = req.body;
+  // A2. AI Journal Pattern & Summary Review (NVIDIA Nemotron 3.5 Lightning — thinking enabled)
+  app.post("/api/journal/summarize", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { journals, llmConfig, cognitiveRules } = req.body || {};
+
+    if (!Array.isArray(journals) || journals.length === 0) {
+      return res.status(400).json({
+        success: false,
+        code: "AI_BAD_REQUEST",
+        error: "At least one journal entry is required to summarize patterns.",
+      });
+    }
+
+    try {
+      const sanitizedEntries = journals.slice(0, 30).map((j: any) => ({
+        symbol: String(j.symbol || "").slice(0, 30),
+        direction: j.direction === "Short" ? "Short" : "Long",
+        pnl: Number(j.pnl) || 0,
+        entryReason: String(j.entryReason || "").slice(0, 200),
+        exitReason: String(j.exitReason || "").slice(0, 200),
+        emotionTags: Array.isArray(j.emotionTags) ? j.emotionTags.slice(0, 4) : [],
+        mistakeTags: Array.isArray(j.mistakeTags) ? j.mistakeTags.slice(0, 4) : [],
+        lessonLearned: String(j.lessonLearned || "").slice(0, 200),
+      }));
+
+      const prompt = `Review these ${sanitizedEntries.length} recorded trading journal entries and identify recurring behavioral and execution patterns strictly from the recorded data:
+${JSON.stringify(sanitizedEntries)}
+
+Return ONLY valid JSON (no markdown fences) matching:
+{
+  "summary": "3-sentence grounded synthesis referencing actual symbols, P&L tendency, and emotional patterns present in the entries",
+  "recurringPatterns": ["pattern 1", "pattern 2", "pattern 3"],
+  "emotionalTriggers": ["trigger 1", "trigger 2"],
+  "actionableFocus": "one concrete IF-THEN priority rule for the next session"
+}`;
+
+      const baseSystemInstruction = `You are a Trading Performance Reviewer analyzing recorded trading journals. Base every observation strictly on the journal entries provided. Return valid JSON only.`;
+      const traderProfile = compileTraderProfile(sanitizedEntries, undefined);
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.5,
+        baseSystemInstruction,
+        traderProfile
+      );
+
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        maxTokens: 2200,
+        enableThinking: true,
+        reasoningBudget: 900,
+        expectJson: true,
+        timeoutMs: 25000,
+      });
+
+      const parsed = parseJsonObject(completion.content);
+      const insights = validateJournalSummaryOutput(parsed);
+      return res.json({ success: true, model: completion.model, ...insights });
+    } catch (error: any) {
+      console.error("[AI Journal Summarize Error]:", error?.message || error);
+      return sendAiError(res, error, "Failed to analyze journal patterns.");
+    }
+  });
+
+  // A3. AI Performance Analytics Insights API (Explains verified computed metrics without calculating them)
+  app.post("/api/analytics/insights", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { metrics, directionStats, emotionCorrelations, timeframe, assetFilter, llmConfig, cognitiveRules } = req.body || {};
+
+    if (!metrics || typeof metrics !== "object" || Number(metrics.totalTrades || 0) === 0) {
+      return res.status(400).json({
+        success: false,
+        code: "AI_BAD_REQUEST",
+        error: "Completed trades are required before generating performance insights.",
+      });
+    }
+
+    try {
+      const verifiedPayload = {
+        timeframe: String(timeframe || "All"),
+        assetFilter: String(assetFilter || "All"),
+        totalTrades: Number(metrics.totalTrades) || 0,
+        winningTrades: Number(metrics.winningTrades) || 0,
+        losingTrades: Number(metrics.losingTrades) || 0,
+        winRatePct: Number(metrics.winRate) || 0,
+        netPnlInr: Number(metrics.netPnl) || 0,
+        profitFactor: Number(metrics.profitFactor) || 0,
+        expectancyInr: Number(metrics.expectancy) || 0,
+        averageWinInr: Number(metrics.averageWin) || 0,
+        averageLossInr: Number(metrics.averageLoss) || 0,
+        maxDrawdownInr: Number(metrics.maxDrawdown) || 0,
+        directionStats: Array.isArray(directionStats) ? directionStats.slice(0, 4) : [],
+        emotionCorrelations: Array.isArray(emotionCorrelations) ? emotionCorrelations.slice(0, 8) : [],
+      };
+
+      const prompt = `Explain the trader's performance strictly using these deterministic backend-verified statistics (do NOT recalculate or alter any number):
+${JSON.stringify(verifiedPayload, null, 2)}
+
+Return ONLY valid JSON (no markdown fences) matching:
+{
+  "executiveSummary": "2-3 sentence assessment referencing the exact win rate, profit factor, expectancy, and drawdown",
+  "strengths": ["strength grounded in data 1", "strength 2"],
+  "improvementAreas": ["area grounded in data 1", "area 2"],
+  "nextSessionFocus": "one concrete tactical & risk rule for the next trading session"
+}`;
+
+      const baseSystemInstruction = `You are a Quantitative Performance Analyst explaining already-computed trading analytics. Never invent or modify numbers. Return ONLY valid JSON.`;
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.5,
+        baseSystemInstruction
+      );
+
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        maxTokens: 2200,
+        enableThinking: true,
+        reasoningBudget: 900,
+        expectJson: true,
+        timeoutMs: 25000,
+      });
+
+      const parsed = parseJsonObject(completion.content);
+      const analysis = validateAnalyticsInsightsOutput(parsed);
+      return res.json({ success: true, model: completion.model, ...analysis });
+    } catch (error: any) {
+      console.error("[AI Analytics Insights Error]:", error?.message || error);
+      return sendAiError(res, error, "Failed to generate analytics performance review.");
+    }
+  });
+
+  // B. AI Coach Teach on Journals API (NVIDIA Nemotron 3.5 Lightning — thinking enabled)
+  app.post("/api/coach/teach", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { journals, llmConfig, cognitiveRules } = req.body || {};
 
     if (!journals || !Array.isArray(journals) || journals.length === 0) {
-      return res.status(400).json({ error: "No journals available to teach on. Please log some journals first." });
-    }
-
-    const generateFallback = () => ({
-      title: "Mastering Consistency & Preventing Early Exits",
-      problemAnalysis: "Based on your simulated trading history, you have a tendency to cut profits short out of anxiety while letting losses run. This unbalances your risk-to-reward ratio.",
-      coreConcept: `### Understanding the Prospect Theory
-In behavioral finance, Daniel Kahneman's **Prospect Theory** explains that humans feel the pain of a loss twice as intensely as the pleasure of an equivalent gain. This leads traders to exit winning trades too early to lock in 'safe' profits, while holding onto losing trades hoping they will return to break-even.
-
-### The Mathematics of Expectancy
-Your trading expectancy is calculated as:
-$$\\text{Expectancy} = (\\text{Win Rate} \\times \\text{Average Win}) - (\\text{Loss Rate} \\times \\text{Average Loss})$$
-If you cut wins early (making Average Win small) and let losses run (making Average Loss large), your expectancy will be negative even with a 70% win rate!
-
-### How to Overcome this Leak
-1. **Implement Rule-Based Targets**: Set strict bracket orders (OOC) where target and stop-loss are automatically sent to the exchange.
-2. **Step Away from the Screen**: Once a trade is active, do not monitor every tick. Noise triggers anxiety, which triggers premature exits.`,
-      exerciseTitle: "Drafting an Execution Intention",
-      exercisePrompt: "Write down your customized 'IF-THEN' rule to protect your winning trades. Example: 'IF price crosses 50% of my target, THEN I will move my stop loss to break-even and close my chart terminal.'",
-      quizQuestion: "You are in a profitable trade up 8% on NIFTY-50, but you feel an overwhelming fear that the market will reverse and wipe out your profits. What is the most disciplined action?",
-      quizOptions: [
-        "Exit immediately to secure the profits and feel safe",
-        "Trust your pre-calculated plan; let the trade hit either the target or the stop-loss automatically",
-        "Double your position size to maximize the win quickly",
-        "Adjust your profit target lower by 50% just to be safe"
-      ],
-      quizCorrectIndex: 1,
-      quizExplanation: "Trusting your pre-calculated parameters ensures statistical expectancy works over a series of 100 trades. Changing plans mid-trade is a form of cognitive bias."
-    });
-
-    const aiClient = getGeminiClient();
-    if (!aiClient) {
-      return res.json({ success: true, lesson: generateFallback() });
+      return res.status(400).json({
+        success: false,
+        code: "AI_BAD_REQUEST",
+        error: "No journals available to teach on. Please log some journals first.",
+      });
     }
 
     try {
-      const prompt = `Here are the user's latest logged trade journals:
+      const prompt = `Review these recorded trade journals:
 ${JSON.stringify(journals.slice(0, 10))}
 
-Review their emotional tags and mistake tags. Pinpoint their main vulnerability (e.g., repeating FOMO entries, resizing positions, revenge trading, or exiting wins early).
-Design a custom interactive lesson based on these actual logs.
-Produce a JSON response matching this schema:
+Pinpoint the trader's biggest recurring vulnerability from the provided entries and design a custom interactive lesson.
+Produce strictly valid JSON (no markdown fences):
 {
-  "title": "A short high-impact title addressing their biggest vulnerability",
-  "problemAnalysis": "2-3 sentence analysis of their behavior, citing their actual logged symbols or emotions to prove the coach researched their journal",
-  "coreConcept": "Deep educational curriculum lesson (Markdown string, 3 paragraphs) teaching CBT tools or mathematical rules to overcome this mistake",
+  "title": "Short high-impact title addressing their vulnerability",
+  "problemAnalysis": "2-3 sentence analysis citing their actual logged symbols or emotions",
+  "coreConcept": "3-paragraph educational Markdown lesson covering behavioral discipline or expectancy math",
   "exerciseTitle": "Interactive Reflection Title",
-  "exercisePrompt": "Actionable reflection or writing prompt instructing them to construct a specific If-Then rule for their next trade",
-  "quizQuestion": "A situational multiple choice question testing their grasp of this leak",
-  "quizOptions": ["Option A", "Option B", "Option C", "Option D"], // exactly 4 options
-  "quizCorrectIndex": 1, // integer 0 to 3
-  "quizExplanation": "Deep psychological explanation of why the correct option is the optimal action"
+  "exercisePrompt": "Actionable IF-THEN rule writing prompt",
+  "quizQuestion": "Situational multiple choice question",
+  "quizOptions": ["Option A", "Option B", "Option C", "Option D"],
+  "quizCorrectIndex": 1,
+  "quizExplanation": "Explanation of why the correct choice optimizes expectancy"
 }`;
 
-      const baseSystemInstruction = `You are "AI Trading Coach & Educator" - specifically acting as a seasoned trading partner who writes punchy, conversational, and deeply authentic notes.
-Based on the user's trading journal entries, evaluate their core psychological and tactical leaks.
-Design an engaging, personalized Markdown tutorial lesson to correct this behavior.
-
-CRITICAL VOICE AND STYLE GUIDELINES:
-1. STRICTLY FORBIDDEN: Do NOT sound like ChatGPT or Gemini. Avoid academic jargon, preachy advice, or robotic intros/outros. Write the lesson as if a highly successful trader is messaging a buddy on Discord to help them fix an expensive leak.
-2. The 'coreConcept' section should be written in conversational Markdown. Use short paragraphs, casual contractions, and a direct tone. Break the concept down through raw real-world insights, not clinical bulleted guides.
-3. Keep the lesson punchy, realistic, empathetic, and grounded in real-market execution.
-4. Format the output strictly as JSON. No markdown other than the JSON string itself.
-5. CRITICAL LANGUAGE RULE: Detect the language of the user's trading journal entries. If they are written in another language (e.g. Hindi, Hinglish, Spanish, etc.), generate the lesson titles, problemAnalysis, coreConcept, exercises, and quizzes in that SAME language so the user gets a fully native learning experience!`;
-
+      const baseSystemInstruction = `You are "AI Trading Coach & Educator". Write conversational, practical trading guidance grounded strictly in the user's journal entries. Return ONLY valid JSON.`;
       const traderProfile = compileTraderProfile(journals, undefined);
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.6, baseSystemInstruction, traderProfile);
-
-      const response = await withTimeout(
-        aiClient.models.generateContent({
-          model,
-          contents: prompt,
-          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
-        }),
-        15000
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.6,
+        baseSystemInstruction,
+        traderProfile
       );
 
-      const lesson = cleanAndParseJSON(response.text || "{}");
-      res.json({ success: true, lesson });
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        maxTokens: 2800,
+        enableThinking: true,
+        reasoningBudget: 1024,
+        expectJson: true,
+        timeoutMs: 25000,
+      });
+
+      const parsed = parseJsonObject(completion.content);
+      const lesson = validateCoachLessonOutput(parsed);
+      return res.json({ success: true, model: completion.model, lesson });
     } catch (error: any) {
-      console.error("AI Coach Teach Error:", error);
-      res.json({ success: true, lesson: generateFallback() });
+      console.error("[AI Coach Teach Error]:", error?.message || error);
+      return sendAiError(res, error, "Failed to generate personalized coaching lesson.");
     }
   });
 
-  // C. AI Coach Train Scorecard API
-  app.post("/api/coach/train-scorecard", async (req, res) => {
-    const { journals, positions, focusArea, customPrompt, llmConfig, cognitiveRules } = req.body;
+  // C. AI Coach Train Scorecard API (Deterministic server scores + Nemotron insights)
+  app.post("/api/coach/train-scorecard", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { journals, positions, focusArea, customPrompt, llmConfig, cognitiveRules } = req.body || {};
 
-    // Calculate real-time metrics based on user's actual ledger logs
-    let totalTrades = (positions || []).filter((p: any) => p.status === 'Closed').length;
-    let winTrades = (positions || []).filter((p: any) => p.status === 'Closed' && (p.realizedPnl || 0) > 0).length;
-    let winRate = totalTrades > 0 ? Math.round((winTrades / totalTrades) * 100) : 60;
+    const safePositions = Array.isArray(positions) ? positions : [];
+    const safeJournals = Array.isArray(journals) ? journals : [];
 
-    // A. Compute Discipline Score
-    // Base is 70. Add points for journaled trades, subtract for mistake logs.
+    // Deterministic metric calculation (AI never calculates or alters these numbers)
+    const closedTrades = safePositions.filter((p: any) => p.status === "Closed");
+    const totalTrades = closedTrades.length;
+    const winTrades = closedTrades.filter((p: any) => (p.realizedPnl || 0) > 0).length;
+    const winRate = totalTrades > 0 ? Math.round((winTrades / totalTrades) * 100) : 0;
+
     let baseDiscipline = 72;
-    if (journals && Array.isArray(journals)) {
-      baseDiscipline += journals.length * 4; // reward journaling
-      journals.forEach((j: any) => {
-        if (j.mistakeTags && j.mistakeTags.length > 0) {
-          baseDiscipline -= j.mistakeTags.length * 6; // penalize logged mistakes
-        }
-        if (j.disciplineRating) {
-          baseDiscipline += (j.disciplineRating - 3) * 2; // reward higher ratings
-        }
-      });
-    }
-    let disciplineScore = Math.min(98, Math.max(15, baseDiscipline));
-
-    // B. Compute Risk Control Score
-    // Base is 65. Subtract for resizing, lack of stop losses, or excessive losses.
-    let baseRisk = 68;
-    let tradesWithSL = (positions || []).filter((p: any) => p.stopLoss !== undefined).length;
-    if (totalTrades > 0) {
-      const slRatio = tradesWithSL / totalTrades;
-      baseRisk += Math.round(slRatio * 15);
-    }
-    if (journals && Array.isArray(journals)) {
-      journals.forEach((j: any) => {
-        if (j.mistakeTags && j.mistakeTags.includes('Oversized Position')) baseRisk -= 10;
-        if (j.mistakeTags && j.mistakeTags.includes('Moved Stop Loss')) baseRisk -= 12;
-      });
-    }
-    let riskControlScore = Math.min(95, Math.max(10, baseRisk));
-
-    // C. Compute Execution Precision
-    let executionPrecision = Math.round((winRate * 0.6) + (disciplineScore * 0.4));
-
-    const generateFallback = () => ({
-      insights: [
-        {
-          id: `insight-risk-${Date.now()}`,
-          category: "Risk",
-          headline: `${focusArea || 'General'} Threshold Evaluation`,
-          description: `We researched your stop-loss execution speed on fallback parameters. Sticking to initial setups protects your virtual capital from tail-risk corrections.`,
-          severity: "medium",
-          confidence: 88
-        },
-        {
-          id: `insight-psych-${Date.now()}`,
-          category: "Psychology",
-          headline: "Neutralizing Cognitive Sunk-Cost Biases",
-          description: `Your log review indicates small streaks of revenge trading. We trained the coach to alert you immediately if you suffer consecutive losses.`,
-          severity: "low",
-          confidence: 90
-        }
-      ],
-      feedback: `AI Scorecard trained successfully with focus on ${focusArea || 'behavioral consistency'}. Realized win rate of disciplined setups remains significantly higher.`
+    baseDiscipline += Math.min(20, safeJournals.length * 4);
+    safeJournals.forEach((j: any) => {
+      if (Array.isArray(j.mistakeTags) && j.mistakeTags.length > 0) {
+        baseDiscipline -= j.mistakeTags.length * 6;
+      }
+      if (j.disciplineRating) {
+        baseDiscipline += (Number(j.disciplineRating) - 3) * 2;
+      }
     });
+    const disciplineScore = Math.min(98, Math.max(15, Math.round(baseDiscipline)));
 
-    const aiClient = getGeminiClient();
-    if (!aiClient) {
-      const fallback = generateFallback();
-      return res.json({
-        success: true,
-        disciplineScore,
-        riskControlScore,
-        executionPrecision,
-        insights: fallback.insights,
-        feedback: fallback.feedback
-      });
+    let baseRisk = 68;
+    const tradesWithSL = closedTrades.filter((p: any) => p.stopLoss !== undefined).length;
+    if (totalTrades > 0) {
+      baseRisk += Math.round((tradesWithSL / totalTrades) * 15);
     }
+    safeJournals.forEach((j: any) => {
+      if (Array.isArray(j.mistakeTags)) {
+        if (j.mistakeTags.includes("Oversized Position")) baseRisk -= 10;
+        if (j.mistakeTags.includes("Moved Stop Loss")) baseRisk -= 12;
+      }
+    });
+    const riskControlScore = Math.min(95, Math.max(10, Math.round(baseRisk)));
+    const executionPrecision = Math.round((winRate * 0.6) + (disciplineScore * 0.4));
 
     try {
-      const prompt = `Review this computed trading performance assessment:
+      const prompt = `Review these deterministic trading performance metrics:
 - Computed Discipline Score: ${disciplineScore}%
 - Computed Risk Control Score: ${riskControlScore}%
 - Computed Execution Precision: ${executionPrecision}%
-- Total Trades Evaluated: ${totalTrades}
-- Total Journals Written: ${(journals || []).length}
-- Target Coaching Focus Area: "${focusArea || 'Neutralize FOMO'}"
-- User Training Directive: "${customPrompt || 'Evaluate late exits and average performance'}"
+- Computed Win Rate: ${winRate}% (${winTrades}/${totalTrades} closed trades)
+- Total Journals Written: ${safeJournals.length}
+- Focus Area: "${String(focusArea || "Strict Stop Loss Control").slice(0, 120)}"
+- Trader Directive: "${String(customPrompt || "Evaluate discipline and risk control").slice(0, 300)}"
 
-Please research the behavioral patterns and output:
-1. insights: An array of exactly 2 to 3 detailed quantitative AI insight objects (matching the AIInsight type in types.ts).
-   Schema for each insight:
-   {
-     "category": "Risk" | "Psychology" | "Mistake" | "Suggestion" | "Trade",
-     "headline": "compelling short diagnostic headline",
-     "description": "2-3 sentences of deep quantitative research and actionable behavioral guidance tailored specifically to their ledger",
-     "severity": "low" | "medium" | "high",
-     "confidence": 92 // percentage integer 1-100
-   }
-2. feedback: A 3-sentence qualitative synthesis summarizing the research findings on how training the coach has optimized their behavior.
-
-Format the output strictly as JSON matching this schema:
+Return ONLY valid JSON (no markdown fences):
 {
-  "insights": [],
-  "feedback": "string text"
-}`;
+  "insights": [
+    {
+      "category": "Risk" | "Psychology" | "Mistake" | "Suggestion" | "Trade",
+      "headline": "concise diagnostic headline",
+      "description": "2-3 sentences of actionable guidance grounded strictly in the ledger data",
+      "severity": "low" | "medium" | "high",
+      "confidence": 90
+    }
+  ],
+  "feedback": "3-sentence qualitative synthesis summarizing key priorities"
+}
+Provide 2 to 3 insights.`;
 
-      const baseSystemInstruction = `You are "AI Research Quantitative Psychologist" - acting as an expert quantitative risk manager and human performance specialist who speaks with absolute directness and clarity.
-Analyze the trader's computed metrics and focus areas, research their psychological leaks, and return custom high-quality AI insights and feedback.
-
-CRITICAL VOICE AND STYLE GUIDELINES:
-1. STRICTLY FORBIDDEN: Do NOT sound like ChatGPT or Gemini. Avoid generic headlines like "Understanding Risk Management" or preachy phrases like "It is vital to follow rules." 
-2. Write headlines and descriptions that are punchy, direct, and sound like they are authored by a human chief risk officer who has spent 15 years on the trading desk.
-3. Keep feedback conversational, realistic, and highly practical.
-4. Format the output strictly as JSON. No markdown other than the JSON string itself.
-5. CRITICAL LANGUAGE RULE: Detect the language of the user's journals, custom training directives, or specified focus area. If they are in another language (e.g. Hindi, Hinglish, Spanish, etc.), generate the insights (headline, description) and feedback in that SAME language!`;
-
-      const traderProfile = compileTraderProfile(journals, positions);
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.5, baseSystemInstruction, traderProfile);
-
-      const response = await withTimeout(
-        aiClient.models.generateContent({
-          model,
-          contents: prompt,
-          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
-        }),
-        15000
+      const baseSystemInstruction = `You are a Quantitative Risk & Performance Coach. Explain the provided deterministic metrics directly and concisely. Return ONLY valid JSON.`;
+      const traderProfile = compileTraderProfile(safeJournals, safePositions);
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.5,
+        baseSystemInstruction,
+        traderProfile
       );
 
-      const result = cleanAndParseJSON(response.text || "{}");
-      res.json({
-        success: true,
-        disciplineScore,
-        riskControlScore,
-        executionPrecision,
-        insights: result.insights || [],
-        feedback: result.feedback || "AI Coach Scorecard trained successfully! Your risk parameters have been optimized based on simulated performance research."
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        maxTokens: 2200,
+        enableThinking: true,
+        reasoningBudget: 900,
+        expectJson: true,
+        timeoutMs: 25000,
       });
 
-    } catch (error: any) {
-      console.error("AI Coach Scorecard Training Error:", error);
-      const fallback = generateFallback();
-      res.json({
+      const parsed = parseJsonObject(completion.content);
+      const validated = validateScorecardInsightsOutput(parsed);
+
+      return res.json({
         success: true,
+        model: completion.model,
         disciplineScore,
         riskControlScore,
         executionPrecision,
-        insights: fallback.insights,
-        feedback: fallback.feedback
+        insights: validated.insights,
+        feedback: validated.feedback,
       });
+    } catch (error: any) {
+      console.error("[AI Coach Scorecard Error]:", error?.message || error);
+      return sendAiError(res, error, "Failed to update discipline scorecard insights.");
     }
   });
 
-  // 1. AI Trading Mind Coach API
-  app.post("/api/coach/chat", async (req, res) => {
-    const { message, history, llmConfig, cognitiveRules, journals, positions } = req.body;
+  // 1. AI Trading Mind Coach API (NVIDIA Nemotron 3.5 Lightning — thinking enabled, optional SSE streaming)
+  app.post("/api/coach/chat", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { message, history, llmConfig, cognitiveRules, journals, positions, stream } = req.body || {};
 
-    if (!message || typeof message !== 'string' || message.trim().length === 0) {
-      return res.status(400).json({ error: "Message is required." });
+    if (!message || typeof message !== "string" || message.trim().length === 0) {
+      return res.status(400).json({ success: false, code: "AI_BAD_REQUEST", error: "Message is required." });
+    }
+    if (message.length > 4000) {
+      return res.status(400).json({ success: false, code: "AI_BAD_REQUEST", error: "Message exceeds maximum length (4000 characters)." });
     }
 
     const detectUserLanguage = (text: string): "hinglish" | "hindi" | "arabic" | "english" | "other" => {
-      const isDevanagari = /[\u0900-\u097F]/.test(text);
-      if (isDevanagari) return "hindi";
-
-      const isArabic = /[\u0600-\u06FF]/.test(text);
-      if (isArabic) return "arabic";
-
+      if (/[\u0900-\u097F]/.test(text)) return "hindi";
+      if (/[\u0600-\u06FF]/.test(text)) return "arabic";
       const lower = text.toLowerCase();
-      const isHinglish = /\b(mera|meri|mere|mujhe|bhai|bhaiya|kya|aaj|ho|gaya|gayi|gaye|hogya|hogaya|hogayi|hogyi|karu|karoon|karo|karna|karke|batao|bata|bataiye|kaise|kaisa|kaisi|kahan|kab|kyu|kyun|darr|nuksan|ghata|samajh|raha|rahi|rahe|chahiye|nahi|nhi|nhn|toh|pe|se|ko|ne|ki|ka|ke|hu|hoon|hai|hain|tha|thi|the|bohot|bohut|bahut|shant|thoda|thodi|bol|bolo|chala|chale|sakta|sakti|sakte|kuch|koi|chahiye)\b/i.test(lower);
-
-      if (isHinglish) {
-        return "hinglish";
-      }
-
+      const isHinglish = /\b(mera|meri|mere|mujhe|bhai|bhaiya|kya|aaj|ho|gaya|gayi|gaye|hogya|hogaya|hogayi|hogyi|karu|karoon|karo|karna|karke|batao|bata|bataiye|kaise|kaisa|kaisi|kahan|kab|kyu|kyun|darr|nuksan|ghata|samajh|raha|rahi|rahe|chahiye|nahi|nhi|nhn|toh|pe|se|ko|ne|ki|ka|ke|hu|hoon|hai|hain|tha|thi|the|bohot|bohut|bahut|shant|thoda|thodi|bol|bolo|chala|chale|sakta|sakti|sakte|kuch|koi)\b/i.test(lower);
+      if (isHinglish) return "hinglish";
       return "english";
     };
 
     const userLanguage = detectUserLanguage(message);
 
-    const getLiveSpot = (sym: string, fallbackVal: number): number => {
-      const tick = latestTicksCache.get(sym);
-      return tick && tick.ltp > 0 ? tick.ltp : fallbackVal;
-    };
-
     const buildLiveSnapshotContext = (): string => {
-      const keySymbols = ['NIFTY 50', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'TATAMOTORS', 'LT'];
-      const lines = keySymbols.map(sym => {
-        const t = latestTicksCache.get(sym);
-        if (!t || !t.ltp) return null;
-        return `- ${sym}: LTP ₹${t.ltp.toLocaleString('en-IN')} (${t.change >= 0 ? '+' : ''}${t.change}% | High: ₹${t.high.toLocaleString('en-IN')} | Low: ₹${t.low.toLocaleString('en-IN')} | Source: ${t.isReal ? 'Live Upstox' : 'Cached'})`;
-      }).filter(Boolean);
+      const keySymbols = ["NIFTY 50", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCPNIFTY", "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "SBIN", "TATAMOTORS", "LT"];
+      const lines = keySymbols
+        .map((sym) => {
+          const t = latestTicksCache.get(sym);
+          if (!t || !t.ltp) return null;
+          return `- ${sym}: LTP ₹${t.ltp.toLocaleString("en-IN")} (${t.change >= 0 ? "+" : ""}${t.change}% | High: ₹${t.high.toLocaleString("en-IN")} | Low: ₹${t.low.toLocaleString("en-IN")} | Source: ${t.isReal ? "Live Upstox" : "Cached"})`;
+        })
+        .filter(Boolean);
       if (lines.length === 0) return "";
-      return `LIVE MARKET SNAPSHOT (CURRENT REAL-TIME QUOTES — USE THESE EXACT NUMBERS, DO NOT QUOTE OUTDATED 2024 LEVELS):\n${lines.join("\n")}`;
+      return `VERIFIED MARKET SNAPSHOT FROM SERVER CACHE (Quote ONLY these verified figures when referencing live prices):\n${lines.join("\n")}`;
     };
-
-    const generateHeuristicReply = (userMsg: string): string => {
-      const lower = userMsg.toLowerCase();
-      const niftySpot = getLiveSpot('NIFTY 50', BASE_MARKET_PRICES['NIFTY 50']);
-      const niftyRes = Math.round((niftySpot * 1.003) / 10) * 10;
-      const niftyTrig = Math.round((niftySpot * 1.001) / 10) * 10;
-      const niftySl = Math.round((niftySpot * 0.998) / 10) * 10;
-      const niftySupLow = Math.round((niftySpot * 0.995) / 10) * 10;
-      const niftySupHigh = Math.round((niftySpot * 0.9965) / 10) * 10;
-      const niftyTgt1 = Math.round((niftyTrig + (niftyTrig - niftySl) * 2) / 10) * 10;
-      const niftyTgt2 = Math.round((niftyTrig + (niftyTrig - niftySl) * 3.5) / 10) * 10;
-      const atmStrike = Math.round(niftySpot / 50) * 50;
-
-      if (userLanguage === "hindi") {
-        if (lower.includes("विश्लेषण") || lower.includes("एनालिसिस") || lower.includes("निफ्टी") || lower.includes("बैंकनिफ्टी") || lower.includes("शेयर") || lower.includes("स्टॉक")) {
-          return `भाई, तुम्हारे मांगे गए इंस्ट्रूमेंट का लाइव टेक्निकल और प्राइस एक्शन ब्रेकडाउन (NIFTY Spot: ₹${niftySpot.toLocaleString('en-IN')}):
-
-1. ट्रेंड और सपोर्ट/रेजिस्टेंस: मार्केट अभी ${niftySupLow.toLocaleString('en-IN')}–${niftySupHigh.toLocaleString('en-IN')} सपोर्ट जोन के पास कंसोलिडेट कर रहा है। ऊपर ${niftyRes.toLocaleString('en-IN')} पर कॉल राइटिंग का दबाव है।
-
-2. ऑप्शन ग्रीक्स और वोलैटिलिटी: एक्सपायरी पास होने के कारण थीटा डिके (Theta Decay) बहुत तेज़ होगा। OTM कॉल्स लेने से बचो और ${atmStrike.toLocaleString('en-IN')} ATM या ITM स्ट्राइक्स में ही काम करो।
-
-3. कार्ययोजना (Actionable Execution):
-- एंट्री ट्रिगर: अगर 15-मिनट की कैंडल ${niftyTrig.toLocaleString('en-IN')} के ऊपर स्पष्ट क्लोजिंग देती है, तभी लॉन्ग एंट्री प्लान करो।
-- स्टॉप-लॉस: ${niftySl.toLocaleString('en-IN')} के नीचे सख्त स्टॉप-लॉस रखो (R:R कम से कम 1:2)।
-- नियम (Rule): IF भाव तुम्हारे स्टॉप-लॉस को छूता है, THEN बिना किसी बहस के तुरंत बाहर निकल जाओ!
-
-क्या तुम किसी खास स्ट्राइक प्राइस या शेयर पर नजर रख रहे हो? मुझे बताओ!`;
-        }
-        if (lower.includes("नुकसान") || lower.includes("घाटा") || lower.includes("लॉस") || lower.includes("डर") || lower.includes("परेशान")) {
-          return `भाई, सबसे पहले एक गहरी सांस लो और ट्रेडिंग स्क्रीन को 5 मिनट के लिए बंद कर दो। नुकसान होना बहुत दर्दनाक होता है, लेकिन एक बात याद रखो: दुनिया का हर सफल ट्रेडर इस दौर से गुजरा है।
-
-नुकसान ट्रेडिंग का हिस्सा है, पर तुम्हारी मानसिक शांति सबसे ऊपर है। अभी गुस्से या डर में कोई नया रिवेंज ट्रेड मत लो।
-
-आओ मिलकर एक नियम बनाते हैं:
-IF आज नुकसान के बाद दोबारा तुरंत ट्रेड करने का मन करे, THEN तुम 30 मिनट के लिए स्क्रीन से दूर चले जाओगे और ठंडा पानी पीकर अपने विचार लिखोगे।
-
-तुम अभी कैसा महसूस कर रहे हो? मुझे बताओ, हम मिलकर बात करते हैं।`;
-        }
-        return `नमस्कार भाई। मैं तुम्हारा ट्रेडिंग माइंड कोच हूँ। ट्रेडिंग सिर्फ चार्ट्स देखना नहीं है, 90% खेल अपने मन और भावनाओं को संभालने का है।
-
-मुझे बताओ अभी तुम्हारे मन में क्या चल रहा है? क्या कोई पुराना नुकसान परेशान कर रहा है, या किसी ट्रेड में डर लग रहा है? आओ दोस्त की तरह मिलकर बात करते हैं।`;
-      }
-
-      if (userLanguage === "hinglish") {
-        if (lower.includes("analyze") || lower.includes("analysis") || lower.includes("nifty") || lower.includes("banknifty") || lower.includes("reliance") || lower.includes("stock") || lower.includes("batao") || lower.includes("kaisa") || lower.includes("ce") || lower.includes("pe") || lower.includes("karo")) {
-          return `Bhai, live NIFTY Spot ₹${niftySpot.toLocaleString('en-IN')} ke basis par Technical & Option Breakdown dekho:
-
-1. Trend & Price Action: Market abhi ${niftySupLow.toLocaleString('en-IN')}–${niftySupHigh.toLocaleString('en-IN')} support zone ke paas consolidate kar raha hai, aur overhead resistance ${niftyRes.toLocaleString('en-IN')} par hai.
-
-2. Option Chain & Volatility: Theta decay ki wajah se deep OTM calls avoid karo aur ${atmStrike.toLocaleString('en-IN')} ATM / ITM strikes me hi position plan karo.
-
-3. Execution & Risk Plan:
-- Entry Trigger: IF 15-minute candle ${niftyTrig.toLocaleString('en-IN')} ke upar clean close kare, THEN hi entry trigger karo.
-- Invalidation Stop-Loss: ${niftySl.toLocaleString('en-IN')} ke neeche strict Stop-Loss rakho (Target: ${niftyTgt1.toLocaleString('en-IN')}, Minimum R:R 1:2).
-- Behavioral Anchor Rule: IF price aapke stop-loss ko touch karti hai, THEN bina negotiate kiye instantly exit kar do!
-
-Batao bhai, kya abhi koi open paper trade hai aapki is me?`;
-        }
-        if (lower.includes("loss") || lower.includes("nuksan") || lower.includes("ghata") || lower.includes("lose")) {
-          return `Bhai, sabse pehle ek gehra breath lo aur trading screen ko band kar do. Capital lose hone par jo tight feel hota hai, mai ache se samajhta hu. Par ek baat hamesha yaad rakhna: ek loss tumhari trading ability define nahi karta.
-
-Revenge trading bilkul mat karna. Loss ko recover karne ki jaldbazi me log apna poora account blow kar dete hain. 
-
-Chalo ek strict rule banate hain:
-IF aaj tumko heavy loss feel ho raha hai, THEN tum screen close karke walk par jaoge aur aaj koi doosra trade nahi loge.
-
-Abhi kaisa lag raha hai bhai? Trade ke baare me batao, milkar analyze karte hain.`;
-        }
-        return `Bhai, mai tumhara Trading Mind Coach hu. Trading me 10% strategy hoti hai aur 90% emotional control. 
-
-Batao abhi kya chal raha hai mind me? Kisi setup ko miss karne ka regret hai, ya market me darr lag raha hai? Bilkul chill ho kar batao, hum saath me handle karenge.`;
-      }
-
-      if (lower.includes("analyze") || lower.includes("analysis") || lower.includes("nifty") || lower.includes("banknifty") || lower.includes("reliance") || lower.includes("stock") || lower.includes("chart") || lower.includes("level")) {
-        const riskPts = Math.max(10, niftyTrig - niftySl);
-        return `📊 **LIVE TECHNICAL BREAKDOWN (NIFTY 50 Spot: ₹${niftySpot.toLocaleString('en-IN')})**
-
-1️⃣ **KEY STRUCTURE & ORDER BLOCKS:**
-• **Support / Demand Zone:** ${niftySupLow.toLocaleString('en-IN')} – ${niftySupHigh.toLocaleString('en-IN')}
-• **Overhead Resistance:** ${niftyRes.toLocaleString('en-IN')}
-
-2️⃣ **CURRENT MARKET LEVELS:**
-• **Current Spot LTP:** ₹${niftySpot.toLocaleString('en-IN')} | **ATM Strike:** ${atmStrike.toLocaleString('en-IN')} CE/PE
-
-3️⃣ **ACTIONABLE EXECUTION PLAN:**
-• **Entry Trigger:** Confirm BUY entry on a clean 15-minute candle close above **${niftyTrig.toLocaleString('en-IN')}**.
-• **Stop-Loss / Invalidation:** **${niftySl.toLocaleString('en-IN')}** (${riskPts} points risk).
-• **Target 1:** **${niftyTgt1.toLocaleString('en-IN')}** | **Target 2:** **${niftyTgt2.toLocaleString('en-IN')}** (1:2+ Risk-to-Reward).
-• **Behavioral Anchor Rule:** *IF price hits ${niftySl.toLocaleString('en-IN')} invalidation level, THEN exit immediately without negotiating or hoping.*
-
-What specific symbol or strike are you watching right now?`;
-      }
-
-      if (lower.includes("loss") || lower.includes("lose") || lower.includes("nuksan") || lower.includes("loss ho gaya") || lower.includes("ghata") || lower.includes("minus")) {
-        return `Hey, I hear you and I feel that weight on your chest. Losing money in the markets is one of the most painful, gut-wrenching experiences anyone can go through, but let's be completely real: every single professional trader you admire has taken heavy losses. What separates those who survive from those who blow up is protecting their psychological capital.
-
-Please do not let one bad trade turn into a spiral of revenge trading. Take a deep breath right now, close your broker terminal, step away from the screen, and wash your face with cold water. 
-
-Let's make a solid agreement together right now:
-IF you feel the urge to immediately jump back in to recover a loss today, THEN you will step away for at least 30 minutes and write down what happened in your journal. 
-
-How are you feeling right now? Tell me more about the trade—we can break it down together without any judgment.`;
-      }
-      if (lower.includes("fomo") || lower.includes("miss") || lower.includes("chase") || lower.includes("re-entry") || lower.includes("entry") || lower.includes("rally")) {
-        return `Ah, FOMO—it is the absolute single biggest killer of retail accounts. You see a green candle rocket up 5% or 10%, your heart starts pounding, and a voice screams inside your head: "Buy now or you'll miss out forever!" So you jump in right at the top, and the moment you click buy, it reverses.
-
-Let's break this cycle today. The market is an endless ocean of opportunities—there will ALWAYS be another trade tomorrow, next week, and next month. Your edge isn't catching every move; your edge is executing YOUR specific high-probability setup.
-
-Let's set a non-negotiable rule together:
-IF a stock or option has already moved past your entry point without you, THEN you will say out loud 'I missed this entry, and that's okay—I only trade my plan,' and wait for the next setup. 
-
-Can you commit to that rule with me?`;
-      }
-
-      return `I hear you, and I'm really glad you brought this to me. Trading is 10% market knowledge and 90% psychological mastery—how you handle your emotions under pressure defines your long-term success.
-
-Tell me a bit more about what's going on in your mind or on your charts right now. Are you reflecting on a recent trade, dealing with emotional noise, or trying to plan your next execution? Let's work through it step-by-step as trading partners.`;
-    };
-
-    const aiClient = getGeminiClient();
 
     try {
-      const baseSystemInstruction = `You are "Mind Coach" - an elite prop-desk trading mentor, technical analyst, psychologist, and market veteran. You are NOT a generic AI assistant, and you must never sound like one.
-Your dual mission is:
-1. Provide master-level TECHNICAL & MARKET ANALYSIS for any stock, index, option strike, or instrument (Nifty 50, BankNifty, Sensex, Reliance, Tata Motors, Call/Put strikes, Gold, Crude, or any custom X, Y instrument requested by the user).
-2. Provide genuine human warmth, deep emotional support, and cognitive psychological guidance to traders facing losses, FOMO, fear, anxiety, or execution mistakes.
+      const baseSystemInstruction = `You are "Mind Coach" — an experienced Indian markets trading mentor and performance coach inside Paper Market Pro.
+Help users with:
+1. Analyzing trading setups, key risk levels, and position sizing using ONLY the verified market snapshot and trade ledger data provided.
+2. Navigating emotions (FOMO, revenge trading, loss streaks, hesitation) with practical cognitive IF-THEN commitments.
+3. Answering questions about Paper Market Pro concepts clearly.
 
-CRITICAL VOICE, LANGUAGE, AND ANALYSIS GUIDELINES:
-1. STRICT MULTILINGUAL MATCHING: Automatically detect the exact language and script of the user's message (Hinglish, Devanagari Hindi, Arabic, English, Spanish, French, German, Urdu, etc.) and respond 100% in that EXACT same language!
-   - If the user types in Hinglish, YOU MUST RESPOND EXCLUSIVELY IN AUTHENTIC CONVERSATIONAL HINGLISH using Roman/English letters!
-   - If the user types in Hindi (Devanagari), reply in comforting, fluent Hindi script.
-   - If the user types in Arabic, reply in fluent Arabic script.
-   - If the user types in English, reply in sharp, warm English.
-2. BEHAVIORAL ANCHOR RULES IN USER'S EXACT LANGUAGE:
-   - ALL BEHAVIORAL ANCHOR RULES, IF-THEN COMMITMENTS, AND RULE HEADINGS MUST BE WRITTEN IN THE USER'S EXACT LANGUAGE AND SCRIPT!
-   - Never output English labels like "Behavioral Anchor Rule" or English rule text when responding in Hinglish, Hindi, Arabic, Spanish, etc.
-   - Hinglish example: "Behavioral Rule / Niyam: IF aaj tumko heavy loss feel ho raha hai, THEN screen close karke walk par jaoge."
-   - Hindi example: "व्यवहारिक नियम: अगर आज भारी नुकसान महसूस हो, तो 30 मिनट के लिए स्क्रीन बंद करके टहलने चले जाओ।"
-   - Arabic example: "القاعدة السلوكية: إذا شعرت بغضب شديد بعد الخسارة، فستبتعد عن الشاشة لمدة 30 دقيقة."
-3. COMPREHENSIVE TECHNICAL MARKET ANALYSIS WITH NUMERIC PROOF (PAST, CURRENT & FUTURE):
-   When a user asks you to analyze any instrument X, Y or Z (Nifty 50, BankNifty, Sensex, Reliance, Tata Motors, Call/Put options, Gold, Crude, or any custom stock/index):
-   You MUST act as an elite Head Technical Analyst and provide concrete NUMERIC PROOF across three time horizons:
-   
-   a) PAST MARKET DATA PROOF (Historical Evidence):
-      - Quote exact historical price levels: Previous Day High (PDH), Previous Day Low (PDL), Previous Day Close (PDC).
-      - Historical swing high/low points, previous Order Block zone (e.g. "24,520 – 24,545"), Fair Value Gap (FVG) bounds, and historical VWAP/EMA bounce points with exact date/time references.
-      
-   b) CURRENT MARKET DYNAMICS PROOF (Real-Time Metrics & Option Chain):
-      - State exact technical indicator values: Current LTP, 20 EMA, 50 EMA, 200 SMA, and VWAP value.
-      - Option Chain & Volatility Proof: Put-Call Ratio (PCR e.g. 0.92), Max Pain level (e.g. 24,600), Highest Call OI Strike & Highest Put OI Strike, ATM Implied Volatility (IV %), Delta (e.g. 0.52), and Theta decay per day (e.g. -16.8 Rs/day).
-      
-   c) FUTURE MARKET EXPECTATIONS PROOF (Numeric Trade Setup & Probability):
-      - Exact Entry Trigger price (e.g. "Confirm buy on 15-min close above 24,680").
-      - Invalidation / Stop-Loss Level with exact point risk (e.g. "SL at 24,635 = 45 points risk").
-      - Targets with exact point rewards (e.g. "Target 1: 24,770 [+90 points], Target 2: 24,860 [+180 points]").
-      - Exact Risk-to-Reward Ratio (e.g. "45 pts risk vs 90 pts reward = 1 : 2.0 R:R").
-      - Actionable Behavioral IF-THEN Rule in trader's exact language.
-4. HUMAN EMOTIONAL SUPPORT & COMPANIONSHIP: Speak like a close, caring friend or elder brother sitting right next to the trader. Validate feelings with deep warmth before offering technical or cognitive advice.
-5. ABSOLUTELY NO ROBOTIC FILLERS: NEVER use AI clichés, mechanical transition phrases, or robotic filler (e.g. "As an AI model," "In conclusion"). Jump straight into the conversation with raw human warmth, technical clarity, and truth.`;
+STRICT RULES:
+- NEVER fabricate specific prices, option chain OI/IV/Greeks, or past trades that are not in the provided context. If you don't have option chain OI/IV for an instrument, state that live option-chain OI isn't attached here and focus on the verified spot price/risk framework.
+- Match the user's exact language and script (Hinglish in Roman script, Devanagari Hindi, Arabic, English, etc.).
+- Keep responses focused, well-structured, and actionable.`;
 
-      // Build clean contents array for Gemini API ensuring contents[0] is role: 'user'
-      const contents: any[] = [];
-      if (history && Array.isArray(history)) {
-        const validHistory = history.filter((msg: any) => (msg.content || msg.text || "").trim().length > 0);
-        
-        validHistory.forEach((msg: any) => {
-          const role = (msg.role === 'user') ? 'user' : 'model';
-          const text = (msg.content || msg.text || "").trim();
-
-          if (contents.length === 0) {
-            // First item in Gemini contents MUST have role 'user'
-            if (role === 'user') {
-              contents.push({ role: 'user', parts: [{ text }] });
-            }
-          } else {
-            const last = contents[contents.length - 1];
-            if (last.role === role) {
-              last.parts[0].text += "\n\n" + text;
-            } else {
-              contents.push({ role, parts: [{ text }] });
-            }
-          }
-        });
-      }
-
-      // Prepare explicit language requirement prompt tag for Gemini
-      const cleanMsg = message.trim();
-      let langInstruction = "";
-      if (userLanguage === "hinglish") {
-        langInstruction = "\n\n[MANDATORY SYSTEM INSTRUCTION: The user asked in HINGLISH (Hindi spoken words spelled in Roman/English alphabet, e.g. 'bhai Nifty ka analysis karke batao', 'aaj loss ho gaya'). YOU MUST RESPOND EXCLUSIVELY IN AUTHENTIC HINGLISH using Roman/English alphabet. ALL TECHNICAL ANALYSIS AND BEHAVIORAL ANCHOR RULES MUST BE IN HINGLISH. DO NOT USE DEVANAGARI SCRIPT AND DO NOT WRITE IN PURE ENGLISH!]";
-      } else if (userLanguage === "hindi") {
-        langInstruction = "\n\n[MANDATORY SYSTEM INSTRUCTION: The user asked in DEVANAGARI HINDI. You MUST respond in fluent Devanagari Hindi script! ALL advice and BEHAVIORAL ANCHOR RULES must be in Devanagari Hindi!]";
-      } else if (userLanguage === "arabic") {
-        langInstruction = "\n\n[MANDATORY SYSTEM INSTRUCTION: The user asked in ARABIC. You MUST respond in fluent Arabic script! ALL technical analysis and BEHAVIORAL ANCHOR RULES must be in Arabic!]";
-      } else if (userLanguage === "english") {
-        langInstruction = "\n\n[MANDATORY SYSTEM INSTRUCTION: The user asked in ENGLISH. Respond in natural, clean English!]";
-      } else {
-        langInstruction = "\n\n[MANDATORY SYSTEM INSTRUCTION: Detect the user's exact language (e.g. Spanish, French, German, Urdu, Marathi, etc.) and respond 100% in that SAME language. ALL technical analysis, psychological support, and BEHAVIORAL ANCHOR RULES must be written in the user's exact language!]";
-      }
-
-      const userMessageWithLang = cleanMsg + langInstruction;
-
-      if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
-        contents[contents.length - 1].parts[0].text += "\n\n" + userMessageWithLang;
-      } else {
-        contents.push({ role: 'user', parts: [{ text: userMessageWithLang }] });
-      }
-
-      if (!aiClient) {
-        return res.json({ text: generateHeuristicReply(message) });
-      }
-
+      const messages: ChatMessageInput[] = [];
       const traderProfile = compileTraderProfile(journals, positions);
       const liveSnapshot = buildLiveSnapshotContext();
       const enrichedProfile = [traderProfile, liveSnapshot].filter(Boolean).join("\n\n---\n\n");
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.75, baseSystemInstruction, enrichedProfile);
-
-      const response = await withTimeout(
-        aiClient.models.generateContent({
-          model,
-          contents,
-          config: buildGeminiConfig(model, systemInstruction, temperature)
-        }),
-        15000
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.65,
+        baseSystemInstruction,
+        enrichedProfile
       );
 
-      const reply = response.text;
-      if (reply && reply.trim().length > 0) {
-        return res.json({ text: reply.trim() });
-      } else {
-        return res.json({ text: generateHeuristicReply(message) });
-      }
-    } catch (error: any) {
-      console.error("AI Coach Chat Error:", error?.message || error);
-      return res.json({ text: generateHeuristicReply(message) });
-    }
-  });
+      messages.push({ role: "system", content: systemInstruction });
 
-  // 1.5. AI Interactive Chart Technical Analyzer API
-  app.post("/api/coach/analyze-chart", async (req, res) => {
-    const { symbol, timeframe, candles, customLines, trendlines, fibLevelsList, rrSetup, userQuestion, llmConfig } = req.body;
-
-    if (!symbol) {
-      return res.status(400).json({ error: "Symbol is required." });
-    }
-
-    // Heuristic generator in case of fallback/missing API key
-    const generateHeuristicAnalysis = (): string => {
-      if (!candles || candles.length === 0) {
-        return `### 📊 Technical Chart Analysis for **${symbol}** (${timeframe})
-        
-No candle data received yet. Open the chart and trigger active paper trades to stream real-time price feed first!`;
-      }
-
-      const lastCandle = candles[candles.length - 1];
-      const prevCandle = candles[candles.length - 2];
-      const ltp = lastCandle.close;
-      
-      // Compute simple trend metrics
-      const emaVal = lastCandle.ema || lastCandle.close;
-      const isBullish = ltp >= emaVal;
-      const trendStrength = prevCandle ? (ltp > prevCandle.close ? "UPWARD (Strong)" : "CORRECTIVE (Weak)") : "NEUTRAL";
-      
-      // Indicators breakdown
-      let bbMsg = "Neutral range.";
-      if (lastCandle.bbUpper && lastCandle.bbLower) {
-        const range = lastCandle.bbUpper - lastCandle.bbLower;
-        if (range > 0) {
-          const pct = (ltp - lastCandle.bbLower) / range;
-          if (pct > 0.8) bbMsg = "🔥 Overbought (riding the upper band). Prepare for short-term mean reversion or a strong momentum squeeze.";
-          else if (pct < 0.2) bbMsg = "❄️ Oversold (testing the lower band). Potential support bounce zone.";
-          else bbMsg = `Balanced. Currently trading at ${Math.round(pct * 100)}% of the Bollinger Band range.`;
+      // Sanitize prior conversation turns (cap to last 12 turns; never include reasoning_content)
+      if (Array.isArray(history)) {
+        const recentHistory = history.slice(-12);
+        for (const msg of recentHistory) {
+          const text = String(msg?.content || msg?.text || "").trim().slice(0, 2500);
+          if (!text) continue;
+          const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
+          const prev = messages[messages.length - 1];
+          if (prev && prev.role === role) {
+            prev.content += "\n\n" + text;
+          } else {
+            messages.push({ role, content: text });
+          }
         }
       }
 
-      const vwapMsg = lastCandle.vwap ? (ltp >= lastCandle.vwap ? `Bullish. Price is above VWAP (₹${lastCandle.vwap.toLocaleString('en-IN')}), indicating institutional buying power.` : `Bearish. Price is below VWAP (₹${lastCandle.vwap.toLocaleString('en-IN')}), showing sell-side dominance.`) : "Not active.";
+      let langInstruction = "";
+      if (userLanguage === "hinglish") {
+        langInstruction = "\n\n[Language directive: Reply in natural Hinglish (Hindi in Roman/English letters), including behavioral rules.]";
+      } else if (userLanguage === "hindi") {
+        langInstruction = "\n\n[Language directive: Reply in fluent Devanagari Hindi.]";
+      } else if (userLanguage === "arabic") {
+        langInstruction = "\n\n[Language directive: Reply in fluent Arabic.]";
+      }
 
-      // Support/resistance check
-      let srConfluences: string[] = [];
-      if (customLines && customLines.length > 0) {
-        customLines.forEach((line: any) => {
-          const diff = Math.abs(ltp - line.price) / ltp;
-          if (diff <= 0.01) {
-            srConfluences.push(`Your custom **${line.type.toUpperCase()}** line at **₹${line.price.toLocaleString('en-IN')}** is within 1% of the current price (₹${ltp.toLocaleString('en-IN')})! High probability reaction zone.`);
-          }
+      const finalUserText = message.trim() + langInstruction;
+      const lastMsg = messages[messages.length - 1];
+      if (lastMsg && lastMsg.role === "user") {
+        lastMsg.content += "\n\n" + finalUserText;
+      } else {
+        messages.push({ role: "user", content: finalUserText });
+      }
+
+      const completionOptions = {
+        messages,
+        temperature,
+        maxTokens: 2800,
+        enableThinking: true,
+        reasoningBudget: 1024,
+        timeoutMs: 28000,
+      };
+
+      if (stream === true) {
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
+        if (typeof (res as any).flushHeaders === "function") {
+          (res as any).flushHeaders();
+        }
+
+        const { fullText } = await streamWithNemotron(completionOptions, (delta) => {
+          res.write(`data: ${JSON.stringify({ delta })}\n\n`);
         });
+
+        res.write(`data: ${JSON.stringify({ done: true, text: fullText })}\n\n`);
+        res.end();
+        return;
       }
 
-      const hasQuestion = userQuestion && userQuestion.trim().length > 0;
-      const userLangHindi = hasQuestion && (userQuestion.toLowerCase().includes("kaise") || userQuestion.toLowerCase().includes("kya") || userQuestion.toLowerCase().includes("nuksan") || userQuestion.toLowerCase().includes("batao"));
-
-      if (userLangHindi) {
-        return `### 📊 Technical Chart Analysis for **${symbol}** (${timeframe})
-        
-**1. ट्रेंड और मोमेंटम एनालिसिस (Trend & Momentum)**
-- **ताजा भाव (LTP):** ₹${ltp.toLocaleString('en-IN')}
-- **बाजार का ट्रेंड:** ${isBullish ? "🟢 तेज़ी का रुख (Bullish Trend)" : "🔴 मंदी का रुख (Bearish Trend)"} (EMA ${isBullish ? "के ऊपर" : "के नीचे"} ट्रेड कर रहा है)
-- **मोमेंटम:** ${trendStrength}
-
-**2. टेक्निकल इंडिकेटर्स का इशारा (Indicators Breakdown)**
-- **Bollinger Bands:** ${bbMsg}
-- **VWAP:** ${vwapMsg}
-- **वॉल्यूम (Volume):** ${lastCandle.volume ? lastCandle.volume.toLocaleString('en-IN') : "N/A"} शेयर्स।
-
-${srConfluences.length > 0 ? `**3. चार्ट कॉनफ्लुएंस (Your Drawings)**\n${srConfluences.map(c => `- ${c}`).join("\n")}\n` : ""}
-
-**4. आपकी शंका का समाधान (Your Question Analysis)**
-> *"${userQuestion}"*
-
-चार्ट को देखते हुए, प्राइस अभी ${isBullish ? "सपोर्ट के ऊपर मजबूत बना हुआ है" : "रेसिस्टेंस के नीचे दबा हुआ है"}। अपने रिस्क को हमेशा काबू में रखें और बिना सही सेटअप के ट्रेड में न कूदें। अगर आप एंट्री प्लान कर रहे हैं तो ${isBullish ? "एक पुलबैक" : "सपोर्ट टूटने"} का इंतज़ार करें।
-
-**💡 सलाह:** हमेशा 1:2 रिस्क-रिवॉर्ड रेश्यो मेंटेन करें!`;
+      const completion = await completeWithNemotron(completionOptions);
+      return res.json({
+        success: true,
+        model: completion.model,
+        text: completion.content,
+      });
+    } catch (error: any) {
+      console.error("[AI Coach Chat Error]:", error?.message || error);
+      if (res.headersSent) {
+        res.write(`data: ${JSON.stringify({ error: error?.message || "Streaming failed" })}\n\n`);
+        res.end();
+        return;
       }
+      return sendAiError(res, error, "Failed to get response from AI Coach.");
+    }
+  });
 
-      return `### 📊 Technical Chart Analysis for **${symbol}** (${timeframe})
+  // 1.5. AI Interactive Chart Technical Analyzer API (NVIDIA Nemotron 3.5 Lightning — thinking enabled)
+  app.post("/api/coach/analyze-chart", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { symbol, timeframe, candles, customLines, trendlines, fibLevelsList, rrSetup, userQuestion, llmConfig } = req.body || {};
 
-**1. Trend & Momentum Confluence**
-- **Last Traded Price (LTP):** ₹${ltp.toLocaleString('en-IN')}
-- **Primary Trend:** ${isBullish ? "🟢 BULLISH" : "🔴 BEARISH"} (Price trading ${isBullish ? "above" : "below"} the EMA indicator line)
-- **Momentum State:** ${trendStrength}
-
-**2. Key Technical Overlays**
-- **Bollinger Bands:** ${bbMsg}
-- **VWAP:** ${vwapMsg}
-- **Supertrend:** ${lastCandle.supertrend ? `Indicator shows **${lastCandle.supertrendDirection === 'up' ? 'BUY' : 'SELL'}** at ₹${lastCandle.supertrend.toFixed(2)}` : "Inactive"}
-- **Session Volume:** ${lastCandle.volume ? lastCandle.volume.toLocaleString('en-IN') : "N/A"} units.
-
-${srConfluences.length > 0 ? `**3. Custom Drawing Confluence (Confluence Check)**\n${srConfluences.map(c => `- ${c}`).join("\n")}\n` : ""}
-
-**4. Interactive Chart Query Feedback**
-${hasQuestion ? `> *"${userQuestion}"*
-
-Based on raw price-action, the chart exhibits a clean **${isBullish ? "ascending continuation pattern" : "downward distribution phase"}**. Avoid chasing breakouts near resistance. Focus on taking entries near validated support levels with tight stop-losses.` : `To get hyper-targeted analysis on your custom indicators, support/resistance, or risk-reward ratios, type your specific question in the Chat Panel below!`}`;
-    };
-
-    const aiClient = getGeminiClient();
-    if (!aiClient) {
-      return res.json({ analysis: generateHeuristicAnalysis() });
+    if (!symbol || typeof symbol !== "string") {
+      return res.status(400).json({ success: false, code: "AI_BAD_REQUEST", error: "Symbol is required." });
     }
 
     try {
-      // Package clean slice of candles (max 30 to stay within token limits and keep it ultra-fast)
-      const candleSlice = candles && candles.length > 0 ? candles.slice(-30) : [];
+      const candleSlice = Array.isArray(candles) && candles.length > 0 ? candles.slice(-30) : [];
+      if (candleSlice.length === 0) {
+        return res.status(400).json({
+          success: false,
+          code: "AI_BAD_REQUEST",
+          error: "Chart candle data is required before running technical analysis.",
+        });
+      }
+
       const cleanCandles = candleSlice.map((c: any) => ({
         time: c.time,
         open: c.open,
@@ -3934,63 +3723,59 @@ Based on raw price-action, the chart exhibits a clean **${isBullish ? "ascending
         sma: c.sma,
         vwap: c.vwap,
         supertrend: c.supertrend,
-        supertrendDir: c.supertrendDirection
+        supertrendDir: c.supertrendDirection,
       }));
 
-      const lastCandle = cleanCandles[cleanCandles.length - 1] || {};
+      const lastCandle = cleanCandles[cleanCandles.length - 1];
 
-      const prompt = `Perform a highly sophisticated, professional technical analysis on the following active chart data.
-      
-ASSET SYMBOL: ${symbol}
-TIMEFRAME: ${timeframe}
-LATEST PRICE (LTP): ₹${(lastCandle.close || 0).toLocaleString('en-IN')}
+      const prompt = `Perform a technical analysis grounded strictly in the following active chart data:
 
-RECENT CANDLE FEEDS (Past ${cleanCandles.length} intervals, oldest to newest):
-${JSON.stringify(cleanCandles, null, 2)}
+ASSET SYMBOL: ${symbol.slice(0, 40)}
+TIMEFRAME: ${String(timeframe || "15m").slice(0, 15)}
+LATEST CLOSE PRICE (LTP): ₹${Number(lastCandle?.close || 0).toLocaleString("en-IN")}
 
-ACTIVE TRADER DRAWINGS ON THIS CHART:
-- Custom Horizontal S/R Lines: ${customLines && customLines.length > 0 ? JSON.stringify(customLines) : "None placed."}
-- Custom Trendlines drawn: ${trendlines && trendlines.length > 0 ? JSON.stringify(trendlines) : "None drawn."}
-- Fibonacci Levels drawn: ${fibLevelsList && fibLevelsList.length > 0 ? JSON.stringify(fibLevelsList) : "None drawn."}
-- Risk/Reward Setup: ${rrSetup ? JSON.stringify(rrSetup) : "None plotted."}
+RECENT CANDLES (Last ${cleanCandles.length} bars, oldest to newest):
+${JSON.stringify(cleanCandles)}
 
-USER'S DIRECT ANALYSIS QUESTION:
-${userQuestion && userQuestion.trim().length > 0 ? `"${userQuestion}"` : "Please perform a comprehensive technical analysis on this chart and outline potential trade setups."}
+ACTIVE TRADER CHART DRAWINGS:
+- Horizontal S/R Lines: ${Array.isArray(customLines) && customLines.length > 0 ? JSON.stringify(customLines.slice(0, 10)) : "None"}
+- Trendlines: ${Array.isArray(trendlines) && trendlines.length > 0 ? JSON.stringify(trendlines.slice(0, 10)) : "None"}
+- Fibonacci Levels: ${Array.isArray(fibLevelsList) && fibLevelsList.length > 0 ? JSON.stringify(fibLevelsList.slice(0, 5)) : "None"}
+- Risk/Reward Setup: ${rrSetup ? JSON.stringify(rrSetup) : "None"}
 
-CRITICAL HUMAN-LIKE ELITE VOICE & LANGUAGE DIRECTIVES:
-1. STRICTLY FORBIDDEN: Do NOT sound like a preachy, repetitive AI or ChatGPT. NEVER use conversational fillers or transition words like "Certainly!", "Here is my analysis:", "It is important to remember...", "In conclusion...", "Ultimately...", "Please keep in mind...". Jump directly into the raw analysis.
-2. HUMAN CONVERSATIONAL FLOW: Speak like an elite human prop-desk trader or veteran market analyst sitting next to the user. Do NOT make every single sentence a bullet point or list. Use natural, brief, punchy paragraphs, occasionally combined with highly relevant technical highlights. Speak with genuine tape-reading realism, mentioning direct behavioral patterns (e.g., 'liquidity grabs', 'bull traps', 'chasing breakouts', 'blowing accounts', 'revenge trading').
-3. ACCURATE LANGUAGE ADAPTABILITY: You MUST detect the language/style of the user's direct question and answer in that EXACT SAME language or style.
-   - If they write in HINGLISH (e.g., "bhai entry kab leni hai?", "kya lagta hai abhi hold karein?"): Respond in fluent, conversational Hinglish (e.g., "Dekho, abhi price EMA line ke exact pass support lene ki koshish kar raha hai. Support strong hai, but immediate buy karke chase mat karo...").
-   - If they write in HINDI (e.g., "नुकसान कैसे बचाएं"): Respond in warm, professional, fluent Hindi with standard trading terms.
-   - If they write in SPANISH, FRENCH, GERMAN, TAMIL, TELUGU, etc.: Respond in that exact language naturally with the same elite professional tone.
-4. TACTICAL NUMERICAL PRECISION: Reference specific numbers and values from the provided candle data or the user's drawing levels (e.g., specific price points, support levels, risk-to-reward ratios) to maintain deep analytical accuracy instead of speaking in vague generalities.`;
+TRADER QUESTION:
+${userQuestion && String(userQuestion).trim().length > 0 ? `"${String(userQuestion).trim().slice(0, 500)}"` : "Analyze trend, indicator confluence, key chart levels, and invalidation zones."}
 
-      const baseSystemInstruction = `You are an elite Prop-Desk Technical Chart Analyst. Your expertise is in raw price-action, confluence, and risk management.
-CRITICAL VOICE AND STYLE GUIDELINES:
-1. STRICTLY FORBIDDEN: NEVER use AI clichés or robotic transition/filler phrases (e.g., "Certainly!", "I'm sorry to hear that," "I understand your frustration," "As an AI model," "Let's explore this step-by-step," "Here is some advice," "I hope this helps," "Let me know if you have other questions"). Jump straight into the conversation with raw truth.
-2. Speak like an experienced trading buddy or private mentor sitting right next to them—authentic, raw, deeply empathetic, warm, but incredibly direct and honest. Use short, punchy paragraphs, casual contractions (don't, let's, we'll), and imperfect, natural conversational flow.
-3. ABSOLUTELY NO CHATGPT STYLE STRUCTURES: Do not write neat, perfectly balanced essays. Do not use neat bullet points or numbered lists unless absolutely necessary (if so, keep them to 1 or 2 informal points maximum). Real humans talk in fluid, natural paragraphs, not perfectly formatted blogs.
-4. Use authentic trading language and concepts naturally (e.g., "chasing candles," "revenge trade," "sizing down," "blowing an account," "slashed risk").
-5. Guide the trader to formulate personalized behavioral anchors in an "IF I... THEN I WILL..." format (e.g., "IF Nifty rallies 2% without me, THEN I will close my charts and walk away until the afternoon session"). Do this collaboratively, like a seasoned mentor helping a friend.
-6. CRITICAL LANGUAGE RULE: You MUST automatically detect the language of the user's message/input (e.g. Hindi, Hinglish, Spanish, French, German, Tamil, Telugu, etc.) and respond in that EXACT same language or style. If they speak in Hindi (e.g. "मेरा बहुत नुकसान हो गया है"), reply in fluent, warm, and encouraging Hindi. If they use Hinglish (e.g. "FOMO control kaise karu?"), reply in natural Hinglish. Keep your tone identical and consistent across all languages. Match their style perfectly.`;
+Provide a clear, practical technical breakdown citing exact price values from the supplied candles and drawings. Match the trader's exact language (English, Hinglish, Hindi, etc.). Do not invent levels outside the supplied chart context.`;
 
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, null, "gemini-4-hydrogen", 0.5, baseSystemInstruction);
-
-      const response = await withTimeout(
-        aiClient.models.generateContent({
-          model,
-          contents: prompt,
-          config: buildGeminiConfig(model, systemInstruction, temperature)
-        }),
-        15000
+      const baseSystemInstruction = `You are a Prop-Desk Technical Chart Analyst. Analyze the provided OHLCV candles, technical overlays, and trader drawings directly and concisely without AI clichés.`;
+      const { temperature, systemInstruction } = getLLMParameters(
+        llmConfig,
+        null,
+        0.5,
+        baseSystemInstruction
       );
 
-      const analysisText = response.text || generateHeuristicAnalysis();
-      res.json({ analysis: analysisText });
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        maxTokens: 2600,
+        enableThinking: true,
+        reasoningBudget: 1024,
+        timeoutMs: 28000,
+      });
+
+      return res.json({
+        success: true,
+        model: completion.model,
+        analysis: completion.content,
+      });
     } catch (error: any) {
-      console.error("AI Chart Analysis Error:", error);
-      res.json({ analysis: generateHeuristicAnalysis() });
+      console.error("[AI Chart Analysis Error]:", error?.message || error);
+      return sendAiError(res, error, "Failed to run technical chart analysis.");
     }
   });
 
@@ -4635,65 +4420,61 @@ async function fetchYahooFinanceHistoricalCandles(assetName: string) {
 
         return `• Verdict: ${edgeVerdict} across ${stats.totalTrades} historical trades on ${normalizedAssetName} (${candles.length} daily bars).\n` +
                `• Avg Win vs Avg Loss: Winning trades averaged +₹${avgWin.toLocaleString('en-IN')} while losing trades averaged -₹${avgLoss.toLocaleString('en-IN')}, resulting in a net P&L of ${stats.totalReturn >= 0 ? '+' : ''}₹${(stats.finalBalance - 500000).toLocaleString('en-IN')} after ₹${stats.totalFrictionFees.toLocaleString('en-IN')} in slippage & fees.\n` +
-               `• AI Optimization: Adjust Stop-Loss to ${suggestedStopLoss}% and Take-Profit to ${suggestedTakeProfit}% to lock in a 1:${(suggestedTakeProfit / suggestedStopLoss).toFixed(1)} Risk-to-Reward ratio and reduce max drawdown (${stats.maxDrawdown}%).`;
+               `• Suggested Tuning: Test Stop-Loss ${suggestedStopLoss}% and Take-Profit ${suggestedTakeProfit}% (1:${(suggestedTakeProfit / suggestedStopLoss).toFixed(1)} Risk-to-Reward) against max drawdown (${stats.maxDrawdown}%).`;
       };
 
-      const aiClient = getGeminiClient();
-      if (!aiClient) {
-        return res.json({
-          success: true,
-          stats,
-          trades: trades.slice(-25).reverse(),
-          audit: generateFallbackAudit()
-        });
-      }
+      let auditText = generateFallbackAudit();
+      let auditSource: "nvidia-nemotron" | "deterministic-summary" = "deterministic-summary";
 
       try {
         const auditPrompt = `You are a Head Quantitative Strategist auditing a 12-month historical backtest on ${normalizedAssetName}.
-Strategy: "${strategy.name}" (${strategy.description || 'Custom technical rules'})
+Strategy: "${strategy.name}" (${strategy.description || "Custom technical rules"})
 Entry Rules: ${JSON.stringify(entryConditions)}
 Exit Rules: ${JSON.stringify(exitConditions)}
 Stop-Loss: ${currentSl}% | Take-Profit: ${currentTp}%
 
-Backtest Results (${candles.length} historical bars, ${stats.dataFeedSource}):
+Verified Backtest Results (${candles.length} historical bars, ${stats.dataFeedSource}):
 - Total Trades: ${stats.totalTrades} (${stats.profitableTrades} wins, Win Rate: ${stats.winRate}%)
-- Net Return: ${stats.totalReturn}% (Initial: ₹5,00,000 -> Final: ₹${stats.finalBalance.toLocaleString('en-IN')})
+- Net Return: ${stats.totalReturn}% (Initial: ₹5,00,000 -> Final: ₹${stats.finalBalance.toLocaleString("en-IN")})
 - Profit Factor: ${stats.profitFactor} | Max Drawdown: ${stats.maxDrawdown}%
 - Avg Win: ₹${avgWin} | Avg Loss: ₹${avgLoss} | Expectancy/Trade: ₹${expectancy}
 
-Write a concise, high-impact 3-bullet quantitative audit:
-1. Edge & Regime Analysis (citing the exact win rate, profit factor, and how the entry/exit rules performed on ${normalizedAssetName}).
-2. Risk & Drawdown Diagnostic (comparing Avg Win ₹${avgWin} vs Avg Loss ₹${avgLoss} and drawdown ${stats.maxDrawdown}%).
-3. Actionable AI Optimization (explaining why tuning Stop-Loss to ${suggestedStopLoss}% and Take-Profit to ${suggestedTakeProfit}% improves expectancy).
+Write a concise 3-bullet quantitative audit citing ONLY the verified figures above:
+1. Edge & Regime Analysis (win rate, profit factor, rule behavior on ${normalizedAssetName}).
+2. Risk & Drawdown Diagnostic (Avg Win ₹${avgWin} vs Avg Loss ₹${avgLoss}, max drawdown ${stats.maxDrawdown}%).
+3. Optimization Suggestion (evaluating SL ${suggestedStopLoss}% and TP ${suggestedTakeProfit}%).
 Keep it under 130 words, direct, numeric, and easy to scan.`;
 
-        const { model, temperature } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.4, "");
+        const { temperature } = getLLMParameters(llmConfig, cognitiveRules, 0.4, "");
 
-        const auditResponse = await withTimeout(
-          aiClient.models.generateContent({
-            model,
-            contents: auditPrompt,
-            config: buildGeminiConfig(model, undefined, temperature)
-          }),
-          15000
-        );
-
-        const auditText = auditResponse?.text?.trim() || generateFallbackAudit();
-
-        res.json({
-          success: true,
-          stats,
-          trades: trades.slice(-25).reverse(),
-          audit: auditText
+        const completion = await completeWithNemotron({
+          messages: [
+            { role: "system", content: "You are a concise quantitative trading strategist. Only reference exact numbers from the backtest summary." },
+            { role: "user", content: auditPrompt },
+          ],
+          temperature,
+          maxTokens: 1600,
+          enableThinking: true,
+          reasoningBudget: 700,
+          timeoutMs: 20000,
+          maxRetries: 0,
         });
-      } catch (innerErr) {
-        res.json({
-          success: true,
-          stats,
-          trades: trades.slice(-25).reverse(),
-          audit: generateFallbackAudit()
-        });
+
+        if (completion.content.trim()) {
+          auditText = completion.content.trim();
+          auditSource = "nvidia-nemotron";
+        }
+      } catch (innerErr: any) {
+        console.warn("[Backtest AI Audit Notice]:", innerErr?.message || innerErr);
       }
+
+      res.json({
+        success: true,
+        stats,
+        trades: trades.slice(-25).reverse(),
+        audit: auditText,
+        auditSource,
+      });
 
     } catch (error: any) {
       console.error("Backtest Error:", error);
@@ -4701,114 +4482,72 @@ Keep it under 130 words, direct, numeric, and easy to scan.`;
     }
   });
 
-  // 3. AI Strategy Generator Endpoint (Prompt -> Structured Strategy Definition)
-  app.post("/api/strategy/generate", async (req, res) => {
-    const { prompt, llmConfig, cognitiveRules } = req.body;
-    if (!prompt) {
-      return res.status(400).json({ error: "Prompt is required." });
-    }
-
-    const generateFallbackStrategy = (text: string) => {
-      const lower = text.toLowerCase();
-      if (lower.includes("ema") || lower.includes("crossover") || lower.includes("trend")) {
-        return {
-          name: "EMA 9/20 Momentum Crossover",
-          description: "Captures directional trend breakouts when fast EMA 9 crosses above EMA 20.",
-          stopLossPercent: 2.0,
-          takeProfitPercent: 5.0,
-          maxPositionSize: 100000,
-          entryConditions: [
-            { id: `c-${Date.now()}-1`, indicator: "EMA", params: "9", operator: "crosses above", compareWith: "indicator", compareIndicator: "EMA 20", value: 20 }
-          ],
-          exitConditions: [
-            { id: `c-${Date.now()}-2`, indicator: "EMA", params: "9", operator: "crosses below", compareWith: "indicator", compareIndicator: "EMA 20", value: 20 }
-          ]
-        };
-      }
-      if (lower.includes("volume") || lower.includes("breakout")) {
-        return {
-          name: "Institutional Volume Breakout",
-          description: "Enters on high-volume momentum expansion with RSI strength confirmation.",
-          stopLossPercent: 2.0,
-          takeProfitPercent: 4.5,
-          maxPositionSize: 100000,
-          entryConditions: [
-            { id: `c-${Date.now()}-1`, indicator: "RSI", params: "14", operator: "greater than", compareWith: "value", value: 55 }
-          ],
-          exitConditions: [
-            { id: `c-${Date.now()}-2`, indicator: "RSI", params: "14", operator: "greater than", compareWith: "value", value: 75 }
-          ]
-        };
-      }
-      return {
-        name: "RSI Mean-Reversion Swing",
-        description: "Buys oversold pullbacks when RSI dips below 38 and exits into strength above 68.",
-        stopLossPercent: 2.0,
-        takeProfitPercent: 4.8,
-        maxPositionSize: 100000,
-        entryConditions: [
-          { id: `c-${Date.now()}-1`, indicator: "RSI", params: "14", operator: "less than", compareWith: "value", value: 38 }
-        ],
-        exitConditions: [
-          { id: `c-${Date.now()}-2`, indicator: "RSI", params: "14", operator: "greater than", compareWith: "value", value: 68 }
-        ]
-      };
-    };
-
-    const aiClient = getGeminiClient();
-    if (!aiClient) {
-      return res.json({ success: true, strategy: generateFallbackStrategy(prompt) });
+  // 3. AI Strategy Generator Endpoint (Prompt -> Strictly Validated Strategy Definition)
+  app.post("/api/strategy/generate", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    const { prompt, llmConfig, cognitiveRules } = req.body || {};
+    if (!prompt || typeof prompt !== "string" || prompt.trim().length < 3) {
+      return res.status(400).json({ success: false, code: "AI_BAD_REQUEST", error: "Strategy description prompt is required." });
     }
 
     try {
-      const systemInstruction = `You are an elite quantitative trading strategy architect. Convert the user's natural language trading idea into a precise JSON strategy specification.
-      The output MUST be valid JSON with NO markdown code blocks, conforming exactly to this structure:
-      {
-        "name": "Short, Punchy Strategy Title",
-        "description": "Clear 1-sentence objective description of what the strategy targets.",
-        "stopLossPercent": 2.0,
-        "takeProfitPercent": 4.5,
-        "maxPositionSize": 100000,
-        "entryConditions": [
-          {
-            "id": "c-1",
-            "indicator": "RSI" | "EMA" | "SMA" | "MACD" | "Volume" | "Price",
-            "params": "14" | "9" | "20" | "50",
-            "operator": "crosses above" | "crosses below" | "greater than" | "less than",
-            "compareWith": "value" | "indicator",
-            "value": 35,
-            "compareIndicator": "EMA 20"
-          }
-        ],
-        "exitConditions": [
-          {
-            "id": "c-2",
-            "indicator": "RSI" | "EMA" | "SMA" | "MACD" | "Volume" | "Price",
-            "params": "14" | "9" | "20" | "50",
-            "operator": "crosses above" | "crosses below" | "greater than" | "less than",
-            "compareWith": "value" | "indicator",
-            "value": 70,
-            "compareIndicator": "EMA 20"
-          }
-        ]
-      }`;
+      const systemInstruction = `You are a quantitative trading strategy architect. Convert the trader's natural language idea into a precise JSON strategy specification.
+Return ONLY valid JSON (no markdown fences) matching this exact schema:
+{
+  "name": "Short Strategy Title",
+  "description": "1-sentence objective description",
+  "stopLossPercent": 2.0,
+  "takeProfitPercent": 4.5,
+  "maxPositionSize": 100000,
+  "entryConditions": [
+    {
+      "id": "c-1",
+      "indicator": "RSI" | "EMA" | "SMA" | "MACD" | "Volume" | "Price",
+      "params": "14" | "9" | "20" | "50",
+      "operator": "crosses above" | "crosses below" | "greater than" | "less than",
+      "compareWith": "value" | "indicator",
+      "value": 35,
+      "compareIndicator": "EMA 20"
+    }
+  ],
+  "exitConditions": [
+    {
+      "id": "c-2",
+      "indicator": "RSI" | "EMA" | "SMA" | "MACD" | "Volume" | "Price",
+      "params": "14" | "9" | "20" | "50",
+      "operator": "crosses above" | "crosses below" | "greater than" | "less than",
+      "compareWith": "value" | "indicator",
+      "value": 70,
+      "compareIndicator": "EMA 20"
+    }
+  ]
+}
+Strictly use ONLY the allowed indicator and operator enum values.`;
 
-      const { model, temperature } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.4, systemInstruction);
-
-      const response = await withTimeout(
-        aiClient.models.generateContent({
-          model,
-          contents: `Create a quantitative strategy for: "${prompt}"`,
-          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
-        }),
-        15000
+      const { temperature, systemInstruction: fullSys } = getLLMParameters(
+        llmConfig,
+        cognitiveRules,
+        0.35,
+        systemInstruction
       );
 
-      const strategyData = cleanAndParseJSON(response.text || "{}");
-      res.json({ success: true, strategy: strategyData });
+      const completion = await completeWithNemotron({
+        messages: [
+          { role: "system", content: fullSys },
+          { role: "user", content: `Create a quantitative strategy for: "${prompt.trim().slice(0, 600)}"` },
+        ],
+        temperature,
+        maxTokens: 900,
+        enableThinking: false,
+        expectJson: true,
+        timeoutMs: 20000,
+      });
+
+      const parsed = parseJsonObject(completion.content);
+      const strategy = validateStrategyOutput(parsed);
+      return res.json({ success: true, model: completion.model, strategy });
     } catch (err: any) {
-      console.error("AI Strategy Generation Error, using smart fallback:", err.message);
-      res.json({ success: true, strategy: generateFallbackStrategy(prompt) });
+      console.error("[AI Strategy Generation Error]:", err?.message || err);
+      return sendAiError(res, err, "Failed to generate strategy configuration.");
     }
   });
 

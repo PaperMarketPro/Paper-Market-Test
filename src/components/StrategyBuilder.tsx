@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { useMainApp } from '../store';
 import { getApiUrl } from '../config';
+import { getAiRequestHeaders } from '../utils/aiHeaders';
 import { Strategy, StrategyCondition } from '../types';
 import {
   Plus,
@@ -21,6 +22,8 @@ import {
   ChevronDown,
   ChevronUp,
   Zap,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { formatINR, formatSignedINR, formatNumberIN, formatPercent } from '../utils/currency';
 import { Button, Panel, SegmentedControl, EmptyState } from './ui';
@@ -38,6 +41,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
 
   const [aiPrompt, setAiPrompt] = useState('');
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [createTargetSymbol, setCreateTargetSymbol] = useState('NIFTY 50');
   const [targetSymbols, setTargetSymbols] = useState<Record<string, string>>({});
 
@@ -72,14 +76,16 @@ export const StrategyBuilder: React.FC = React.memo(() => {
   const OPERATORS = ['crosses above', 'crosses below', 'greater than', 'less than'] as const;
 
   const handleGenerateStrategyWithAI = async (promptToUse?: string) => {
-    const text = promptToUse || aiPrompt;
-    if (!text.trim()) return;
+    const text = (promptToUse ?? aiPrompt).trim();
+    if (!text || isGeneratingAi) return;
 
     setIsGeneratingAi(true);
+    setAiError(null);
     try {
+      const headers = await getAiRequestHeaders();
       const res = await fetch(getApiUrl('/api/strategy/generate'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ prompt: text }),
       });
       const resText = await res.text();
@@ -87,7 +93,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
       try {
         data = JSON.parse(resText);
       } catch (_) {}
-      if (data.success && data.strategy) {
+      if (res.ok && data.success && data.strategy) {
         const s = data.strategy;
         if (s.name) setName(s.name);
         if (s.description) setDesc(s.description);
@@ -96,9 +102,11 @@ export const StrategyBuilder: React.FC = React.memo(() => {
         if (s.maxPositionSize) setMaxPosSize(s.maxPositionSize);
         if (s.entryConditions?.length > 0) setEntryConditions(s.entryConditions);
         if (s.exitConditions?.length > 0) setExitConditions(s.exitConditions);
+      } else {
+        throw new Error(data.error || 'Could not build strategy configuration from prompt.');
       }
-    } catch (err) {
-      console.error('Failed to generate strategy:', err);
+    } catch (err: any) {
+      setAiError(err?.message || 'Failed to generate strategy. Please refine your prompt and retry.');
     } finally {
       setIsGeneratingAi(false);
     }
@@ -292,16 +300,35 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                 <button
                   key={idx}
                   type="button"
+                  disabled={isGeneratingAi}
                   onClick={() => {
                     setAiPrompt(p);
                     handleGenerateStrategyWithAI(p);
                   }}
-                  className="bg-[var(--bg-elevated)] hover:bg-[var(--brand-subtle)] hover:text-[var(--brand-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer"
+                  className="bg-[var(--bg-elevated)] hover:bg-[var(--brand-subtle)] hover:text-[var(--brand-primary)] disabled:opacity-50 text-[var(--text-secondary)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer"
                 >
                   {p}
                 </button>
               ))}
             </div>
+
+            {aiError && (
+              <div className="flex items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-lg px-3.5 py-2.5 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{aiError}</span>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleGenerateStrategyWithAI()}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </Button>
+              </div>
+            )}
           </Panel>
 
           {/* Strategy Name, Target & Objective */}
