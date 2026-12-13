@@ -1,87 +1,100 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
 
-/* 1. Tailwind v4 Manual/Class-Based Dark Mode Variant Setup */
-@variant dark (&:where(.dark, .dark *));
+/* Class-based Dark Mode Variant */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Outfit", "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Outfit", "Plus Jakarta Sans", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Premium Fintech Theme Colors */
-  --color-primary-50: #f0f6ff;
-  --color-primary-100: #e0ebff;
-  --color-primary-500: #2563eb; /* premium brand color: royal / electric blue */
-  --color-primary-600: #1d4ed8;
-  --color-primary-accent: #3b82f6; /* radiant blue */
-  
-  --color-sky-50: #f0f6ff;
-  --color-sky-100: #e0ebff;
-  --color-sky-200: #c2d7ff;
-  --color-sky-300: #93b5ff;
-  --color-sky-400: #3b82f6;
-  --color-sky-500: #2563eb;
-  --color-sky-600: #1d4ed8;
-  --color-sky-700: #1e40af;
-  --color-sky-800: #1e3a8a;
-  --color-sky-900: #172554;
-  --color-sky-950: #0a1120;
+  /* Brand & Semantic Theme Mappings */
+  --color-brand: var(--brand-primary);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-subtle: var(--brand-subtle);
+  --color-bull: var(--status-bull);
+  --color-bear: var(--status-bear);
+  --color-warning: var(--status-warn);
 
-  --color-bull: #10b981; /* green for buy/long/positive pnl */
-  --color-bear: #ef4444; /* red for sell/short/negative pnl */
-  --color-warning: #f59e0b; /* amber for risk alerts */
-
-  --animate-shimmer: shimmer 2s infinite;
   --animate-marquee: marquee 40s linear infinite;
 }
 
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-@keyframes marquee {
-  0% {
-    transform: translateX(0%);
-  }
-  100% {
-    transform: translateX(-50%);
-  }
-}
-
-/* 2. Theme Custom CSS Properties (Color Tokens) */
 :root {
-  /* Light Mode - Premium, high-contrast, soft fintech color palette */
-  --bg-app: #f5f7fb;          /* Soft cool-gray background */
-  --bg-card: #ffffff;         /* Pure white container surfaces */
-  --bg-card-hover: #f1f5f9;   /* Slightly deeper light gray on hover/nesting */
-  --bg-input: #f8fafc;        /* Soft embedded inputs */
-  --border-color: rgba(15, 23, 42, 0.08); /* Sophisticated ultra-thin dark border */
-  --text-primary: #0f172a;    /* Deep dark slate primary headings/text */
-  --text-secondary: #334155;  /* Rich slate secondary descriptions */
-  --text-tertiary: #475569;   /* Medium slate tertiary details */
-  --text-quaternary: #64748b; /* Soft gray for captions, timestamps, placeholders */
+  color-scheme: light;
+
+  /* Warm Ivory Paper Canvas & Surfaces */
+  --bg-app: #f7f6f2;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f0efea;
+  --bg-input: #f7f6f2;
+
+  /* Hairline Borders */
+  --border-subtle: #e4e2dc;
+  --border-strong: #cfcbc2;
+
+  /* Typography Hierarchy */
+  --text-primary: #141716;
+  --text-secondary: #4a504d;
+  --text-muted: #737a76;
+
+  /* Institutional Forest Emerald Brand Accent */
+  --brand-primary: #0f6b4a;
+  --brand-hover: #0b5339;
+  --brand-subtle: #e8f5ef;
+  --brand-fg: #ffffff;
+
+  /* Semantic Market & Risk States */
+  --status-bull: #15803d;
+  --status-bull-bg: rgba(21, 128, 61, 0.1);
+  --status-bear: #b91c1c;
+  --status-bear-bg: rgba(185, 28, 28, 0.1);
+  --status-warn: #b45309;
+  --status-warn-bg: rgba(180, 83, 9, 0.1);
+  --status-info: #475569;
+  --status-info-bg: rgba(71, 85, 105, 0.1);
+
+  --shadow-surface: 0 1px 2px 0 rgba(20, 23, 22, 0.04);
+  --shadow-modal: 0 20px 45px -12px rgba(20, 23, 22, 0.22);
 }
 
 .dark {
-  /* Dark Mode - Technical, highly immersive cyberpunk fintech color palette */
-  --bg-app: #060913;          /* Deep space background */
-  --bg-card: #0c1020;         /* Solid high-contrast cyber container cards */
-  --bg-card-hover: #12182d;   /* Lighter card hover or nesting state */
-  --bg-input: #0a0d16;        /* Recessed container fields */
-  --border-color: rgba(255, 255, 255, 0.07); /* Futuristic neon-thin borders */
-  --text-primary: #f8fafc;    /* Clean luminous slate-50 primary text */
-  --text-secondary: #cbd5e1;  /* Slate-300 secondary */
-  --text-tertiary: #94a3b8;   /* Slate-400 tertiary */
-  --text-quaternary: #64748b; /* Slate-500 captions and labels */
+  color-scheme: dark;
+
+  /* Neutral Obsidian & Graphite Terminal Surfaces */
+  --bg-app: #0d0f0e;
+  --bg-surface: #141716;
+  --bg-elevated: #1b1f1d;
+  --bg-input: #111413;
+
+  /* Hairline Borders */
+  --border-subtle: #262b29;
+  --border-strong: #353c39;
+
+  /* Typography Hierarchy (Optically compensated for dark ground) */
+  --text-primary: #f3f4f2;
+  --text-secondary: #a9b0ac;
+  --text-muted: #727975;
+
+  /* Luminous Emerald Brand Accent */
+  --brand-primary: #18a974;
+  --brand-hover: #22c58b;
+  --brand-subtle: #122921;
+  --brand-fg: #071911;
+
+  /* Semantic Market & Risk States */
+  --status-bull: #22c55e;
+  --status-bull-bg: rgba(34, 197, 94, 0.12);
+  --status-bear: #ef4444;
+  --status-bear-bg: rgba(239, 68, 68, 0.12);
+  --status-warn: #f59e0b;
+  --status-warn-bg: rgba(245, 158, 11, 0.12);
+  --status-info: #94a3b8;
+  --status-info-bg: rgba(148, 163, 184, 0.12);
+
+  --shadow-surface: 0 1px 2px 0 rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 24px 50px -12px rgba(0, 0, 0, 0.65);
 }
 
-/* 3. Global CSS Layout & Base Reset */
 html, body {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -97,300 +110,57 @@ body {
   background-color: var(--bg-app);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* 4. Automated Color Class Mapper (Prevents Hardcoded Dark Hacks from Breaking Light Mode) */
-[class*="bg-[#060913]"] { background-color: var(--bg-app) !important; }
-[class*="bg-[#0c1020]"] { background-color: var(--bg-card) !important; }
-[class*="bg-[#12182d]"] { background-color: var(--bg-card-hover) !important; }
-[class*="bg-[#0a0d16]"] { background-color: var(--bg-input) !important; }
-[class*="bg-[#11141c]"] { background-color: var(--bg-card) !important; }
-[class*="bg-[#0b0e14]"] { background-color: var(--bg-card) !important; }
-[class*="bg-[#171b26]"] { background-color: var(--bg-card-hover) !important; }
-[class*="bg-[#161b26]"] { background-color: var(--bg-card-hover) !important; }
-
-/* Translucent / Opacity Color Mix Adapters */
-[class*="bg-[#0b0e14]/60"] { background-color: color-mix(in srgb, var(--bg-card) 60%, transparent) !important; }
-[class*="bg-[#0b0e14]/40"] { background-color: color-mix(in srgb, var(--bg-card) 40%, transparent) !important; }
-[class*="bg-[#0b0e14]/80"] { background-color: color-mix(in srgb, var(--bg-card) 80%, transparent) !important; }
-[class*="bg-[#0b0e14]/85"] { background-color: color-mix(in srgb, var(--bg-card) 85%, transparent) !important; }
-[class*="bg-[#0b0e14]/90"] { background-color: color-mix(in srgb, var(--bg-card) 90%, transparent) !important; }
-[class*="bg-[#0b0e14]/95"] { background-color: color-mix(in srgb, var(--bg-card) 95%, transparent) !important; }
-[class*="bg-[#11141c]/50"] { background-color: color-mix(in srgb, var(--bg-card) 50%, transparent) !important; }
-[class*="bg-[#11141c]/90"] { background-color: color-mix(in srgb, var(--bg-card) 90%, transparent) !important; }
-[class*="bg-[#060913]/90"] { background-color: color-mix(in srgb, var(--bg-app) 90%, transparent) !important; }
-[class*="bg-[#0a0d16]/30"] { background-color: color-mix(in srgb, var(--bg-input) 30%, transparent) !important; }
-
-/* Transparent utilities */
-[class*="bg-white/2"] { background-color: rgba(15, 23, 42, 0.03) !important; }
-[class*="bg-white/4"] { background-color: rgba(15, 23, 42, 0.05) !important; }
-[class*="bg-white/5"] { background-color: rgba(15, 23, 42, 0.06) !important; }
-[class*="bg-white/10"] { background-color: rgba(15, 23, 42, 0.1) !important; }
-[class*="bg-white/20"] { background-color: rgba(15, 23, 42, 0.18) !important; }
-
-[class*="hover:bg-white/2"]:hover { background-color: rgba(15, 23, 42, 0.04) !important; }
-[class*="hover:bg-white/4"]:hover { background-color: rgba(15, 23, 42, 0.06) !important; }
-[class*="hover:bg-white/5"]:hover { background-color: rgba(15, 23, 42, 0.08) !important; }
-[class*="hover:bg-white/10"]:hover { background-color: rgba(15, 23, 42, 0.12) !important; }
-
-.dark [class*="bg-white/2"] { background-color: rgba(255, 255, 255, 0.02) !important; }
-.dark [class*="bg-white/4"] { background-color: rgba(255, 255, 255, 0.04) !important; }
-.dark [class*="bg-white/5"] { background-color: rgba(255, 255, 255, 0.05) !important; }
-.dark [class*="bg-white/10"] { background-color: rgba(255, 255, 255, 0.1) !important; }
-.dark [class*="bg-white/20"] { background-color: rgba(255, 255, 255, 0.2) !important; }
-
-.dark [class*="hover:bg-white/2"]:hover { background-color: rgba(255, 255, 255, 0.03) !important; }
-.dark [class*="hover:bg-white/4"]:hover { background-color: rgba(255, 255, 255, 0.05) !important; }
-.dark [class*="hover:bg-white/5"]:hover { background-color: rgba(255, 255, 255, 0.07) !important; }
-.dark [class*="hover:bg-white/10"]:hover { background-color: rgba(255, 255, 255, 0.12) !important; }
-
-/* 5. Border Color Adaptations */
-[class*="border-white/"] { border-color: var(--border-color) !important; }
-[class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) { border-color: var(--border-color) !important; }
-
-/* 6. Typography Adaptations for High Contrast legibility in Light Mode */
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-gray-100 { color: var(--text-primary) !important; }
-
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-gray-200 { color: var(--text-primary) !important; }
-
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-gray-300 { color: var(--text-secondary) !important; }
-
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-gray-400 { color: var(--text-tertiary) !important; }
-
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-gray-500 { color: var(--text-quaternary) !important; }
-
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-gray-600 { color: var(--text-quaternary) !important; }
-
-/* Same for text hover states */
-.light [class*="hover:text-gray-100"]:not(button, button *, a, a *, [class*="bg-"]):hover { color: var(--text-primary) !important; }
-.light [class*="hover:text-gray-200"]:not(button, button *, a, a *, [class*="bg-"]):hover { color: var(--text-primary) !important; }
-.light [class*="hover:text-gray-300"]:not(button, button *, a, a *, [class*="bg-"]):hover { color: var(--text-secondary) !important; }
-.light [class*="hover:text-gray-400"]:not(button, button *, a, a *, [class*="bg-"]):hover { color: var(--text-tertiary) !important; }
-
-/* Handle text-white to prevent white-on-white text in light mode, but only for body text and headers */
-.light :not(
-  button, button *, 
-  [role="button"], [role="button"] *, 
-  a, a *, 
-  [class*="bg-blue"], [class*="bg-blue"] *, 
-  [class*="bg-sky"], [class*="bg-sky"] *, 
-  [class*="bg-indigo"], [class*="bg-indigo"] *, 
-  [class*="bg-emerald"], [class*="bg-emerald"] *, 
-  [class*="bg-green"], [class*="bg-green"] *, 
-  [class*="bg-red"], [class*="bg-red"] *, 
-  [class*="bg-bull"], [class*="bg-bull"] *, 
-  [class*="bg-bear"], [class*="bg-bear"] *, 
-  [class*="bg-amber"], [class*="bg-amber"] *,
-  [class*="bg-[#3b82f6]"], [class*="bg-[#3b82f6]"] *,
-  [class*="bg-[#2563eb]"], [class*="bg-[#2563eb]"] *,
-  [class*="bg-[#1d4ed8]"], [class*="bg-[#1d4ed8]"] *,
-  [class*="bg-[#10b981]"], [class*="bg-[#10b981]"] *,
-  [class*="bg-[#ef4444]"], [class*="bg-[#ef4444]"] *,
-  [class*="bg-violet"], [class*="bg-violet"] *,
-  [class*="bg-fuchsia"], [class*="bg-fuchsia"] *
-).text-white {
-  color: var(--text-primary) !important;
+/* Accessible Keyboard Focus Rings */
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }
 
-/* Guard exceptions where pure white text is strictly required on colored components (CTAs, tabs, Badges) */
-.light button,
-.light button *,
-.light [role="button"],
-.light [role="button"] *,
-.light a[class*="bg-"],
-.light a[class*="bg-"] *,
-.light [class*="bg-blue"],
-.light [class*="bg-blue"] *,
-.light [class*="bg-sky"],
-.light [class*="bg-sky"] *,
-.light [class*="bg-emerald"],
-.light [class*="bg-emerald"] *,
-.light [class*="bg-green"],
-.light [class*="bg-green"] *,
-.light [class*="bg-red"],
-.light [class*="bg-red"] *,
-.light [class*="bg-bull"],
-.light [class*="bg-bull"] *,
-.light [class*="bg-bear"],
-.light [class*="bg-bear"] *,
-.light [class*="bg-amber"],
-.light [class*="bg-amber"] *,
-.light [class*="bg-indigo"],
-.light [class*="bg-indigo"] * {
-  /* Let text stay white inside these elements in light mode */
+/* Tabular Figures for Aligned Financial Data */
+.tabular-numbers,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Exclude precise selectors to force crisp white text in light mode headers/buttons */
-.light .bg-blue-600 .text-white,
-.light .bg-sky-500 .text-white,
-.light .bg-bull .text-white,
-.light .bg-bear .text-white,
-.light .bg-emerald-500 .text-white,
-.light .bg-indigo-600 .text-white,
-.light button .text-white,
-.light [role="button"] .text-white,
-.light [class*="bg-blue"] .text-white,
-.light [class*="bg-sky"] .text-white,
-.light [class*="bg-indigo"] .text-white {
-  color: #ffffff !important;
+.font-mono {
+  font-variant-numeric: tabular-nums;
 }
 
-.light [class*="hover:text-white"]:hover {
-  color: var(--text-primary) !important;
-}
-.light button[class*="hover:text-white"]:hover,
-.light [class*="bg-blue"] [class*="hover:text-white"]:hover,
-.light [class*="bg-sky"] [class*="hover:text-white"]:hover {
-  color: #ffffff !important;
-}
-
-/* Placeholder readability rules */
-.placeholder-gray-500::placeholder {
-  color: var(--text-quaternary) !important;
-}
-
-/* SVG and Recharts Gridline Theme Settings */
-.light svg line,
-.light svg path[stroke*="rgba(255,255,255"] {
-  stroke: rgba(15, 23, 42, 0.08) !important;
-}
-.light svg circle[fill="#ffffff"] {
-  fill: #0f172a !important;
-  stroke: #3b82f6 !important;
-}
-.light svg circle[stroke="#ffffff"] {
-  stroke: #0f172a !important;
-}
-
-/* 7. Fine-tuned interactive items */
+/* Select Dropdown Options */
 select option {
-  background-color: var(--bg-card);
+  background-color: var(--bg-surface);
   color: var(--text-primary);
 }
 
-/* 8. Tabular figures for numbers comparison */
-.tabular-numbers {
-  font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
-}
-
-/* 9. Custom Elegant Scrollbar */
+/* Subtle Custom Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.01);
-}
-.dark ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.01);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
-  border-radius: 3px;
-}
-.dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--border-strong);
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.22);
-}
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--text-muted);
 }
 
-/* 10. Native Marquee Keyframes & Utilities for Infinite Ticker Tape */
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Ticker Marquee */
 @keyframes marquee {
   0% {
     transform: translateX(0%);
@@ -412,3 +182,11 @@ select option {
   animation-play-state: paused;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee {
+    animation: none;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}

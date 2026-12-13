@@ -3,27 +3,36 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useCallback, Component, ErrorInfo, ReactNode } from 'react';
+import React, { useState, useCallback, Component, ErrorInfo, ReactNode, Suspense, lazy } from 'react';
 import { AppProvider, useMainApp } from './store';
 import { Navigation } from './components/Navigation';
 import { AuthAndOnboarding } from './components/AuthAndOnboarding';
-import { Dashboard } from './components/Dashboard';
-import { Markets } from './components/Markets';
-import { TradeScreen } from './components/TradeScreen';
-import { PositionsList } from './components/PositionsList';
-import { Journal } from './components/Journal';
-import { AICoach } from './components/AICoach';
-import { StrategyBuilder } from './components/StrategyBuilder';
-import { Academy } from './components/Academy';
-import { Profile } from './components/Profile';
-import { Analytics } from './components/Analytics';
-import { RiskManagement } from './components/RiskManagement';
 import { Position } from './types';
 
-interface TabPanelProps {
-  active: boolean;
-  children: React.ReactNode;
-}
+const Dashboard = lazy(() => import('./components/Dashboard').then((m) => ({ default: m.Dashboard })));
+const Markets = lazy(() => import('./components/Markets').then((m) => ({ default: m.Markets })));
+const TradeScreen = lazy(() => import('./components/TradeScreen').then((m) => ({ default: m.TradeScreen })));
+const PositionsList = lazy(() => import('./components/PositionsList').then((m) => ({ default: m.PositionsList })));
+const Journal = lazy(() => import('./components/Journal').then((m) => ({ default: m.Journal })));
+const AICoach = lazy(() => import('./components/AICoach').then((m) => ({ default: m.AICoach })));
+const StrategyBuilder = lazy(() => import('./components/StrategyBuilder').then((m) => ({ default: m.StrategyBuilder })));
+const Academy = lazy(() => import('./components/Academy').then((m) => ({ default: m.Academy })));
+const Profile = lazy(() => import('./components/Profile').then((m) => ({ default: m.Profile })));
+const Analytics = lazy(() => import('./components/Analytics').then((m) => ({ default: m.Analytics })));
+const RiskManagement = lazy(() => import('./components/RiskManagement').then((m) => ({ default: m.RiskManagement })));
+
+const ViewFallback: React.FC = () => (
+  <div className="space-y-4 animate-pulse py-4" aria-busy="true" aria-label="Loading workspace">
+    <div className="h-28 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="h-20 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+      <div className="h-20 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+      <div className="h-20 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+      <div className="h-20 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+    </div>
+    <div className="h-64 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+  </div>
+);
 
 function MainAppCoordinator() {
   const { user, isAuthLoading, logoutUser } = useMainApp();
@@ -47,10 +56,13 @@ function MainAppCoordinator() {
     };
   }, [handleNavigate]);
 
-  const handleJournalShortcut = useCallback((pos: Position) => {
-    setJournalPosition(pos);
-    handleNavigate('journal');
-  }, [handleNavigate]);
+  const handleJournalShortcut = useCallback(
+    (pos: Position) => {
+      setJournalPosition(pos);
+      handleNavigate('journal');
+    },
+    [handleNavigate]
+  );
 
   const handleClearPreselected = useCallback(() => {
     setJournalPosition(null);
@@ -60,7 +72,7 @@ function MainAppCoordinator() {
     try {
       await logoutUser();
     } catch (err) {
-      console.error("Error logging out:", err);
+      console.error('Error logging out:', err);
     }
     handleNavigate('dashboard');
   }, [logoutUser, handleNavigate]);
@@ -71,11 +83,11 @@ function MainAppCoordinator() {
 
   if (isAuthLoading) {
     return (
-      <div className="fixed inset-0 bg-[#060913] flex flex-col items-center justify-center text-white z-50">
+      <div className="fixed inset-0 bg-[var(--bg-app)] flex flex-col items-center justify-center text-[var(--text-primary)] z-50">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs font-mono text-gray-500 uppercase tracking-widest mt-1">
-            Loading secure ledger...
+          <div className="w-7 h-7 border-2 border-[var(--brand-primary)] border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-medium text-[var(--text-muted)]">
+            Loading workspace...
           </span>
         </div>
       </div>
@@ -88,24 +100,26 @@ function MainAppCoordinator() {
 
   return (
     <Navigation currentTab={currentTab} onNavigate={handleNavigate}>
-      {currentTab === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
-      {currentTab === 'equity' && <Markets mode="equity" onNavigate={handleNavigate} />}
-      {currentTab === 'fno' && <Markets mode="fno" onNavigate={handleNavigate} />}
-      {currentTab === 'trade' && <TradeScreen onSuccess={handleTradeSuccess} />}
-      {currentTab === 'positions' && <PositionsList onJournalShortcut={handleJournalShortcut} />}
-      {currentTab === 'analytics' && <Analytics />}
-      {currentTab === 'journal' && (
-        <Journal
-          preselectedPosition={journalPosition}
-          onClearPreselected={handleClearPreselected}
-        />
-      )}
-      {currentTab === 'ai-coach' && <AICoach />}
-      {currentTab === 'strategy' && <StrategyBuilder />}
-      {currentTab === 'risk-management' && <RiskManagement />}
-      {currentTab === 'academy' && <Academy />}
-      {currentTab === 'profile' && <Profile onLogout={handleLogout} initialSubTab="stats" />}
-      {currentTab === 'settings' && <Profile onLogout={handleLogout} initialSubTab="settings" />}
+      <Suspense fallback={<ViewFallback />}>
+        {currentTab === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
+        {currentTab === 'equity' && <Markets mode="equity" onNavigate={handleNavigate} />}
+        {currentTab === 'fno' && <Markets mode="fno" onNavigate={handleNavigate} />}
+        {currentTab === 'trade' && <TradeScreen onSuccess={handleTradeSuccess} />}
+        {currentTab === 'positions' && <PositionsList onJournalShortcut={handleJournalShortcut} />}
+        {currentTab === 'analytics' && <Analytics />}
+        {currentTab === 'journal' && (
+          <Journal
+            preselectedPosition={journalPosition}
+            onClearPreselected={handleClearPreselected}
+          />
+        )}
+        {currentTab === 'ai-coach' && <AICoach />}
+        {currentTab === 'strategy' && <StrategyBuilder />}
+        {currentTab === 'risk-management' && <RiskManagement />}
+        {currentTab === 'academy' && <Academy />}
+        {currentTab === 'profile' && <Profile onLogout={handleLogout} initialSubTab="stats" />}
+        {currentTab === 'settings' && <Profile onLogout={handleLogout} initialSubTab="settings" />}
+      </Suspense>
     </Navigation>
   );
 }
@@ -133,7 +147,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("App Error Boundary caught error:", error, errorInfo);
+    console.error('App Error Boundary caught error:', error, errorInfo);
   }
 
   handleReload = () => {
@@ -148,30 +162,32 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center">
-          <div className="max-w-md w-full bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
-            <div className="w-12 h-12 bg-rose-500/20 text-rose-400 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
+        <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col items-center justify-center p-6 text-center">
+          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-6 shadow-[var(--shadow-modal)] space-y-4">
+            <div className="w-10 h-10 bg-[var(--status-bear-bg)] text-[var(--status-bear)] rounded-full flex items-center justify-center mx-auto text-base font-bold">
               !
             </div>
-            <h2 className="text-xl font-bold">Something went wrong</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Something went wrong</h2>
+            <p className="text-xs text-[var(--text-secondary)]">
               An unexpected error occurred. You can reload the application or reset local cache to recover.
             </p>
             {this.state.error && (
-              <div className="p-3 bg-slate-950 rounded-xl text-left text-[10px] font-mono text-rose-300 overflow-x-auto max-h-32">
+              <div className="p-3 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg text-left text-xs font-mono text-[var(--status-bear)] overflow-x-auto max-h-32">
                 {this.state.error.toString()}
               </div>
             )}
             <div className="flex gap-3 pt-2">
               <button
+                type="button"
                 onClick={this.handleReload}
-                className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl transition"
+                className="flex-1 h-10 bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 Reload App
               </button>
               <button
+                type="button"
                 onClick={this.handleReset}
-                className="flex-1 py-2.5 bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold rounded-xl transition"
+                className="flex-1 h-10 bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 Reset Cache
               </button>

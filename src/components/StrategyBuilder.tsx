@@ -7,15 +7,35 @@ import React, { useState } from 'react';
 import { useMainApp } from '../store';
 import { getApiUrl } from '../config';
 import { Strategy, StrategyCondition } from '../types';
-import { 
-  Plus, Play, Sparkles, Trash2, Cpu, ToggleLeft, ToggleRight,
-  TrendingUp, BrainCircuit, CheckCircle2, ChevronDown, ChevronUp, Zap
+import {
+  Plus,
+  Play,
+  Sparkles,
+  Trash2,
+  Cpu,
+  ToggleLeft,
+  ToggleRight,
+  TrendingUp,
+  BrainCircuit,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Zap,
 } from 'lucide-react';
+import { formatINR, formatSignedINR, formatNumberIN, formatPercent } from '../utils/currency';
+import { Button, Panel, SegmentedControl, EmptyState } from './ui';
 
 export const StrategyBuilder: React.FC = React.memo(() => {
-  const { strategies, addStrategy, deleteStrategy, updateStrategyRiskParams, runBacktest, toggleAutoTrade } = useMainApp();
+  const {
+    strategies,
+    addStrategy,
+    deleteStrategy,
+    updateStrategyRiskParams,
+    runBacktest,
+    toggleAutoTrade,
+  } = useMainApp();
   const [activeTab, setActiveTab] = useState<'create' | 'saved'>('saved');
-  
+
   const [aiPrompt, setAiPrompt] = useState('');
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [createTargetSymbol, setCreateTargetSymbol] = useState('NIFTY 50');
@@ -29,7 +49,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
     { symbol: 'HDFCBANK', name: 'HDFC Bank' },
     { symbol: 'INFY', name: 'Infosys' },
     { symbol: 'ICICIBANK', name: 'ICICI Bank' },
-    { symbol: 'SBIN', name: 'SBI' }
+    { symbol: 'SBIN', name: 'SBI' },
   ];
 
   const [name, setName] = useState('');
@@ -38,10 +58,10 @@ export const StrategyBuilder: React.FC = React.memo(() => {
   const [takeProfit, setTakeProfit] = useState<number>(4.5);
   const [maxPosSize, setMaxPosSize] = useState<number>(100000);
   const [entryConditions, setEntryConditions] = useState<StrategyCondition[]>([
-    { id: 'c-1', indicator: 'RSI', params: '14', operator: 'less than', compareWith: 'value', value: 38 }
+    { id: 'c-1', indicator: 'RSI', params: '14', operator: 'less than', compareWith: 'value', value: 38 },
   ]);
   const [exitConditions, setExitConditions] = useState<StrategyCondition[]>([
-    { id: 'c-2', indicator: 'RSI', params: '14', operator: 'greater than', compareWith: 'value', value: 68 }
+    { id: 'c-2', indicator: 'RSI', params: '14', operator: 'greater than', compareWith: 'value', value: 68 },
   ]);
 
   const [backtestingId, setBacktestingId] = useState<string | null>(null);
@@ -60,11 +80,13 @@ export const StrategyBuilder: React.FC = React.memo(() => {
       const res = await fetch(getApiUrl('/api/strategy/generate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: text })
+        body: JSON.stringify({ prompt: text }),
       });
       const resText = await res.text();
       let data: any = {};
-      try { data = JSON.parse(resText); } catch (_) {}
+      try {
+        data = JSON.parse(resText);
+      } catch (_) {}
       if (data.success && data.strategy) {
         const s = data.strategy;
         if (s.name) setName(s.name);
@@ -90,20 +112,24 @@ export const StrategyBuilder: React.FC = React.memo(() => {
       operator: 'crosses above',
       compareWith: 'indicator',
       compareIndicator: 'EMA 20',
-      value: 20
+      value: 20,
     };
     if (type === 'entry') setEntryConditions([...entryConditions, newCond]);
     else setExitConditions([...exitConditions, newCond]);
   };
 
   const handleRemoveCondition = (type: 'entry' | 'exit', id: string) => {
-    if (type === 'entry') setEntryConditions(entryConditions.filter(c => c.id !== id));
-    else setExitConditions(exitConditions.filter(c => c.id !== id));
+    if (type === 'entry') setEntryConditions(entryConditions.filter((c) => c.id !== id));
+    else setExitConditions(exitConditions.filter((c) => c.id !== id));
   };
 
-  const handleUpdateCondition = (type: 'entry' | 'exit', id: string, updates: Partial<StrategyCondition>) => {
+  const handleUpdateCondition = (
+    type: 'entry' | 'exit',
+    id: string,
+    updates: Partial<StrategyCondition>
+  ) => {
     const list = type === 'entry' ? entryConditions : exitConditions;
-    const updated = list.map(c => {
+    const updated = list.map((c) => {
       if (c.id !== id) return c;
       const next = { ...c, ...updates };
       if (updates.indicator === 'EMA' || updates.indicator === 'SMA') {
@@ -119,12 +145,25 @@ export const StrategyBuilder: React.FC = React.memo(() => {
     else setExitConditions(updated);
   };
 
-  const executeRealTimeBacktestWithSteps = async (id: string, symbol: string, stratOverride?: Strategy) => {
+  const executeRealTimeBacktestWithSteps = async (
+    id: string,
+    symbol: string,
+    stratOverride?: Strategy
+  ) => {
     setBacktestingId(id);
     setBacktestStepText(`Fetching 12M NSE historical candles for ${symbol}...`);
-    const t1 = setTimeout(() => setBacktestStepText('Calculating RSI(14), EMA(9/20/50), MACD & ATR...'), 450);
-    const t2 = setTimeout(() => setBacktestStepText('Simulating trades, slippage & drawdown curve...'), 950);
-    const t3 = setTimeout(() => setBacktestStepText('Training AI Quantitative Strategist on trade results...'), 1500);
+    const t1 = setTimeout(
+      () => setBacktestStepText('Calculating RSI(14), EMA(9/20/50), MACD & ATR...'),
+      450
+    );
+    const t2 = setTimeout(
+      () => setBacktestStepText('Simulating trades, slippage & drawdown curve...'),
+      950
+    );
+    const t3 = setTimeout(
+      () => setBacktestStepText('Evaluating quantitative performance & parameter tuning...'),
+      1500
+    );
 
     try {
       await runBacktest(id, symbol, stratOverride);
@@ -138,7 +177,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
 
   const handleSaveStrategy = async (e: React.FormEvent, runImmediateBacktest: boolean = false) => {
     e.preventDefault();
-    const finalName = name.trim() || 'Custom AI Quant Strategy';
+    const finalName = name.trim() || 'Custom Quant Strategy';
     const finalDesc = desc.trim() || `Automated ${createTargetSymbol} technical setup`;
 
     const stratPayload = {
@@ -149,11 +188,11 @@ export const StrategyBuilder: React.FC = React.memo(() => {
       isActive: true,
       stopLossPercent: stopLoss,
       takeProfitPercent: takeProfit,
-      maxPositionSize: maxPosSize
+      maxPositionSize: maxPosSize,
     };
 
     const newId = addStrategy(stratPayload);
-    setTargetSymbols(prev => ({ ...prev, [newId]: createTargetSymbol }));
+    setTargetSymbols((prev) => ({ ...prev, [newId]: createTargetSymbol }));
     setName('');
     setDesc('');
     setActiveTab('saved');
@@ -162,30 +201,37 @@ export const StrategyBuilder: React.FC = React.memo(() => {
       const fullStrat: Strategy = {
         ...stratPayload,
         id: newId,
-        isAutoTradeActive: false
+        isAutoTradeActive: false,
       };
       await executeRealTimeBacktestWithSteps(newId, createTargetSymbol, fullStrat);
     }
   };
 
-  const handleApplyAiOptimization = async (s: Strategy, suggestedSl: number, suggestedTp: number) => {
+  const handleApplyAiOptimization = async (
+    s: Strategy,
+    suggestedSl: number,
+    suggestedTp: number
+  ) => {
     updateStrategyRiskParams(s.id, suggestedSl, suggestedTp, s.maxPositionSize);
     const symbolToTest = targetSymbols[s.id] || s.backtestResults?.testedSymbol || 'NIFTY 50';
     const updatedStrat: Strategy = {
       ...s,
       stopLossPercent: suggestedSl,
-      takeProfitPercent: suggestedTp
+      takeProfitPercent: suggestedTp,
     };
     await executeRealTimeBacktestWithSteps(s.id, symbolToTest, updatedStrat);
   };
 
   const formatConditionLabel = (c: StrategyCondition) => {
-    const indLabel = c.indicator === 'EMA' || c.indicator === 'SMA' || c.indicator === 'RSI'
-      ? `${c.indicator}(${c.params || (c.indicator === 'RSI' ? '14' : '20')})`
-      : c.indicator;
-    const targetLabel = c.compareWith === 'indicator' && c.compareIndicator
-      ? c.compareIndicator
-      : (c.indicator === 'EMA' || c.indicator === 'SMA') && (c.value === undefined || c.value <= 200)
+    const indLabel =
+      c.indicator === 'EMA' || c.indicator === 'SMA' || c.indicator === 'RSI'
+        ? `${c.indicator}(${c.params || (c.indicator === 'RSI' ? '14' : '20')})`
+        : c.indicator;
+    const targetLabel =
+      c.compareWith === 'indicator' && c.compareIndicator
+        ? c.compareIndicator
+        : (c.indicator === 'EMA' || c.indicator === 'SMA') &&
+          (c.value === undefined || c.value <= 200)
         ? `EMA(${c.value || 20})`
         : `${c.value ?? 50}`;
     return `${indLabel} ${c.operator} ${targetLabel}`;
@@ -193,43 +239,29 @@ export const StrategyBuilder: React.FC = React.memo(() => {
 
   return (
     <div className="space-y-5 pb-20 max-w-5xl mx-auto w-full">
-      {/* 2-Tab Selector */}
-      <div className="flex bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-xl p-1 gap-1 shadow-sm">
-        <button
-          type="button"
-          onClick={() => setActiveTab('saved')}
-          className={`flex-1 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-            activeTab === 'saved'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-500 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          Backtest & Saved Strategies ({strategies.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('create')}
-          className={`flex-1 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-            activeTab === 'create'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-500 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          + Create New Strategy
-        </button>
-      </div>
+      <SegmentedControl
+        value={activeTab}
+        onChange={setActiveTab}
+        fullWidth
+        items={[
+          { key: 'saved', label: `Saved Strategies & Backtests (${strategies.length})` },
+          { key: 'create', label: 'Create New Strategy' },
+        ]}
+      />
 
       {activeTab === 'create' && (
         <form onSubmit={(e) => handleSaveStrategy(e, true)} className="space-y-5">
-          {/* AI Quick Strategy Generator */}
-          <div className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-2xl p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between">
+          {/* AI Quick Strategy Architect */}
+          <Panel padding="md" className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">AI Strategy Architect</h3>
+                <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  AI Strategy Architect
+                </h3>
               </div>
-              <span className="text-[10px] font-mono text-blue-600 dark:text-sky-400 bg-blue-500/10 px-2 py-0.5 rounded-full">
-                Trained on NSE Price Action
+              <span className="text-xs font-mono text-[var(--brand-primary)] bg-[var(--brand-subtle)] px-2.5 py-0.5 rounded-md">
+                NSE Price Action Models
               </span>
             </div>
 
@@ -237,121 +269,153 @@ export const StrategyBuilder: React.FC = React.memo(() => {
               <input
                 type="text"
                 value={aiPrompt}
-                onChange={e => setAiPrompt(e.target.value)}
+                onChange={(e) => setAiPrompt(e.target.value)}
                 placeholder="Describe strategy in plain English (e.g. Buy when RSI < 35, Exit when RSI > 70)..."
-                className="flex-1 bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                className="flex-1 h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
-              <button
-                type="button"
-                onClick={() => handleGenerateStrategyWithAI()}
+              <Button
+                variant="primary"
+                size="md"
                 disabled={isGeneratingAi || !aiPrompt.trim()}
-                className="bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition disabled:opacity-50 shrink-0 cursor-pointer"
+                onClick={() => handleGenerateStrategyWithAI()}
               >
                 {isGeneratingAi ? 'Generating...' : 'Auto-Build with AI'}
-              </button>
+              </Button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 text-xs">
+            <div className="flex flex-wrap gap-2 text-xs">
               {[
                 'RSI Oversold Swing (Buy RSI < 38, Sell RSI > 68)',
                 'EMA 9/20 Trend Crossover',
-                'High Volume Momentum Breakout'
+                'High Volume Momentum Breakout',
               ].map((p, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  onClick={() => { setAiPrompt(p); handleGenerateStrategyWithAI(p); }}
-                  className="bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-600 dark:text-gray-300 px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer"
+                  onClick={() => {
+                    setAiPrompt(p);
+                    handleGenerateStrategyWithAI(p);
+                  }}
+                  className="bg-[var(--bg-elevated)] hover:bg-[var(--brand-subtle)] hover:text-[var(--brand-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer"
                 >
                   {p}
                 </button>
               ))}
             </div>
-          </div>
+          </Panel>
 
-          {/* Strategy Name, Description & Target Asset */}
-          <div className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-2xl p-5 space-y-3 shadow-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-gray-400 block mb-1">Strategy Name</label>
+          {/* Strategy Name, Target & Objective */}
+          <Panel padding="md">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)] block">
+                  Strategy Name
+                </label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Nifty RSI Swing"
                   value={name}
-                  onChange={e => setName(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-gray-400 block mb-1">Target Market Asset</label>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)] block">
+                  Target Market Asset
+                </label>
                 <select
                   value={createTargetSymbol}
-                  onChange={e => setCreateTargetSymbol(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  onChange={(e) => setCreateTargetSymbol(e.target.value)}
+                  className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
                 >
-                  {TARGET_ASSETS.map(a => (
-                    <option key={a.symbol} value={a.symbol} className="bg-white dark:bg-[#0c1020]">
+                  {TARGET_ASSETS.map((a) => (
+                    <option key={a.symbol} value={a.symbol}>
                       {a.symbol} ({a.name})
                     </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-gray-400 block mb-1">Notes / Objective</label>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)] block">
+                  Notes / Objective
+                </label>
                 <input
                   type="text"
                   placeholder="e.g. Captures oversold pullbacks"
                   value={desc}
-                  onChange={e => setDesc(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  onChange={(e) => setDesc(e.target.value)}
+                  className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>
             </div>
-          </div>
+          </Panel>
 
           {/* Entry & Exit Rules */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Entry Conditions */}
-            <div className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-2xl p-5 space-y-3 shadow-sm">
+            <Panel padding="md" className="space-y-3">
               <div className="flex justify-between items-center">
-                <span className="text-xs font-bold text-emerald-500">Buy / Entry Rules</span>
+                <span className="text-xs font-semibold text-[var(--status-bull)]">
+                  Buy / Entry Rules
+                </span>
                 <button
                   type="button"
                   onClick={() => handleAddCondition('entry')}
-                  className="p-1.5 bg-emerald-500/10 text-emerald-500 rounded-lg hover:bg-emerald-500/20 cursor-pointer"
+                  aria-label="Add entry condition"
+                  className="p-1.5 bg-[var(--status-bull-bg)] text-[var(--status-bull)] rounded-lg hover:opacity-85 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
               </div>
               <div className="space-y-2">
-                {entryConditions.map(cond => (
-                  <div key={cond.id} className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#0b0e14] p-2 rounded-xl border border-slate-200 dark:border-white/5 text-xs">
+                {entryConditions.map((cond) => (
+                  <div
+                    key={cond.id}
+                    className="flex items-center gap-2 bg-[var(--bg-input)] p-2 rounded-lg border border-[var(--border-subtle)] text-xs"
+                  >
                     <select
                       value={cond.indicator}
-                      onChange={e => handleUpdateCondition('entry', cond.id, { indicator: e.target.value as any })}
-                      className="bg-transparent text-slate-900 dark:text-white font-semibold focus:outline-none"
+                      onChange={(e) =>
+                        handleUpdateCondition('entry', cond.id, { indicator: e.target.value as any })
+                      }
+                      className="bg-transparent text-[var(--text-primary)] font-semibold focus:outline-none"
                     >
-                      {INDICATORS.map(i => <option key={i} value={i} className="bg-white dark:bg-[#11141c]">{i}</option>)}
+                      {INDICATORS.map((i) => (
+                        <option key={i} value={i}>
+                          {i}
+                        </option>
+                      ))}
                     </select>
                     <select
                       value={cond.operator}
-                      onChange={e => handleUpdateCondition('entry', cond.id, { operator: e.target.value as any })}
-                      className="bg-transparent text-slate-600 dark:text-gray-300 flex-1 focus:outline-none"
+                      onChange={(e) =>
+                        handleUpdateCondition('entry', cond.id, { operator: e.target.value as any })
+                      }
+                      className="bg-transparent text-[var(--text-secondary)] flex-1 focus:outline-none"
                     >
-                      {OPERATORS.map(o => <option key={o} value={o} className="bg-white dark:bg-[#11141c]">{o}</option>)}
+                      {OPERATORS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
                     </select>
                     <input
                       type="number"
                       value={cond.value ?? 20}
-                      onChange={e => handleUpdateCondition('entry', cond.id, { value: parseFloat(e.target.value) || 0, compareWith: 'value' })}
-                      className="w-16 bg-white dark:bg-[#11141c] border border-slate-200 dark:border-white/10 rounded px-2 py-1 text-center font-mono text-slate-900 dark:text-white"
+                      onChange={(e) =>
+                        handleUpdateCondition('entry', cond.id, {
+                          value: parseFloat(e.target.value) || 0,
+                          compareWith: 'value',
+                        })
+                      }
+                      className="w-16 h-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-2 text-center font-mono tabular-nums text-[var(--text-primary)]"
                     />
                     {entryConditions.length > 1 && (
                       <button
                         type="button"
                         onClick={() => handleRemoveCondition('entry', cond.id)}
-                        className="text-rose-400 hover:text-rose-300 p-1"
+                        aria-label="Remove entry condition"
+                        className="text-[var(--status-bear)] hover:opacity-80 p-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -359,48 +423,71 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                   </div>
                 ))}
               </div>
-            </div>
+            </Panel>
 
-            {/* Exit Conditions */}
-            <div className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-2xl p-5 space-y-3 shadow-sm">
+            <Panel padding="md" className="space-y-3">
               <div className="flex justify-between items-center">
-                <span className="text-xs font-bold text-rose-500">Sell / Exit Rules</span>
+                <span className="text-xs font-semibold text-[var(--status-bear)]">
+                  Sell / Exit Rules
+                </span>
                 <button
                   type="button"
                   onClick={() => handleAddCondition('exit')}
-                  className="p-1.5 bg-rose-500/10 text-rose-500 rounded-lg hover:bg-rose-500/20 cursor-pointer"
+                  aria-label="Add exit condition"
+                  className="p-1.5 bg-[var(--status-bear-bg)] text-[var(--status-bear)] rounded-lg hover:opacity-85 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
               </div>
               <div className="space-y-2">
-                {exitConditions.map(cond => (
-                  <div key={cond.id} className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#0b0e14] p-2 rounded-xl border border-slate-200 dark:border-white/5 text-xs">
+                {exitConditions.map((cond) => (
+                  <div
+                    key={cond.id}
+                    className="flex items-center gap-2 bg-[var(--bg-input)] p-2 rounded-lg border border-[var(--border-subtle)] text-xs"
+                  >
                     <select
                       value={cond.indicator}
-                      onChange={e => handleUpdateCondition('exit', cond.id, { indicator: e.target.value as any })}
-                      className="bg-transparent text-slate-900 dark:text-white font-semibold focus:outline-none"
+                      onChange={(e) =>
+                        handleUpdateCondition('exit', cond.id, { indicator: e.target.value as any })
+                      }
+                      className="bg-transparent text-[var(--text-primary)] font-semibold focus:outline-none"
                     >
-                      {INDICATORS.map(i => <option key={i} value={i} className="bg-white dark:bg-[#11141c]">{i}</option>)}
+                      {INDICATORS.map((i) => (
+                        <option key={i} value={i}>
+                          {i}
+                        </option>
+                      ))}
                     </select>
                     <select
                       value={cond.operator}
-                      onChange={e => handleUpdateCondition('exit', cond.id, { operator: e.target.value as any })}
-                      className="bg-transparent text-slate-600 dark:text-gray-300 flex-1 focus:outline-none"
+                      onChange={(e) =>
+                        handleUpdateCondition('exit', cond.id, { operator: e.target.value as any })
+                      }
+                      className="bg-transparent text-[var(--text-secondary)] flex-1 focus:outline-none"
                     >
-                      {OPERATORS.map(o => <option key={o} value={o} className="bg-white dark:bg-[#11141c]">{o}</option>)}
+                      {OPERATORS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
                     </select>
                     <input
                       type="number"
                       value={cond.value ?? 70}
-                      onChange={e => handleUpdateCondition('exit', cond.id, { value: parseFloat(e.target.value) || 0, compareWith: 'value' })}
-                      className="w-16 bg-white dark:bg-[#11141c] border border-slate-200 dark:border-white/10 rounded px-2 py-1 text-center font-mono text-slate-900 dark:text-white"
+                      onChange={(e) =>
+                        handleUpdateCondition('exit', cond.id, {
+                          value: parseFloat(e.target.value) || 0,
+                          compareWith: 'value',
+                        })
+                      }
+                      className="w-16 h-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-2 text-center font-mono tabular-nums text-[var(--text-primary)]"
                     />
                     {exitConditions.length > 1 && (
                       <button
                         type="button"
                         onClick={() => handleRemoveCondition('exit', cond.id)}
-                        className="text-rose-400 hover:text-rose-300 p-1"
+                        aria-label="Remove exit condition"
+                        className="text-[var(--status-bear)] hover:opacity-80 p-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -408,79 +495,99 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                   </div>
                 ))}
               </div>
-            </div>
+            </Panel>
           </div>
 
           {/* Risk Limits */}
-          <div className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-2xl p-5 shadow-sm">
-            <div className="grid grid-cols-3 gap-3 text-xs">
-              <div>
-                <label className="text-slate-500 dark:text-gray-400 block mb-1 font-semibold">Stop-Loss %</label>
+          <Panel padding="md">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)] block font-medium">
+                  Stop-Loss (%)
+                </label>
                 <input
                   type="number"
                   step="0.1"
                   value={stopLoss}
-                  onChange={e => setStopLoss(parseFloat(e.target.value) || 1)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
+                  onChange={(e) => setStopLoss(parseFloat(e.target.value) || 1)}
+                  className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3 text-[var(--text-primary)] font-mono tabular-nums focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>
-              <div>
-                <label className="text-slate-500 dark:text-gray-400 block mb-1 font-semibold">Take-Profit %</label>
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)] block font-medium">
+                  Take-Profit (%)
+                </label>
                 <input
                   type="number"
                   step="0.1"
                   value={takeProfit}
-                  onChange={e => setTakeProfit(parseFloat(e.target.value) || 2)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
+                  onChange={(e) => setTakeProfit(parseFloat(e.target.value) || 2)}
+                  className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3 text-[var(--text-primary)] font-mono tabular-nums focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>
-              <div>
-                <label className="text-slate-500 dark:text-gray-400 block mb-1 font-semibold">Max Capital (₹)</label>
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)] block font-medium">
+                  Max Capital (₹)
+                </label>
                 <input
                   type="number"
                   step="5000"
                   value={maxPosSize}
-                  onChange={e => setMaxPosSize(parseFloat(e.target.value) || 10000)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
+                  onChange={(e) => setMaxPosSize(parseFloat(e.target.value) || 10000)}
+                  className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3 text-[var(--text-primary)] font-mono tabular-nums focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>
             </div>
-          </div>
+          </Panel>
 
           <div className="flex flex-col sm:flex-row gap-3">
-            <button
-              type="submit"
-              className="flex-1 bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-blue-600/20"
-            >
-              <Play className="w-4 h-4 fill-current" /> Save & Run Real-Time Backtest
-            </button>
-            <button
-              type="button"
+            <Button type="submit" variant="primary" size="lg" className="flex-1">
+              <Play className="w-4 h-4 fill-current" />
+              <span>Save &amp; Run Backtest</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
               onClick={(e) => handleSaveStrategy(e, false)}
-              className="px-6 py-3 bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/15 text-slate-800 dark:text-white font-bold rounded-xl text-xs sm:text-sm transition cursor-pointer"
             >
               Save Only
-            </button>
+            </Button>
           </div>
         </form>
       )}
 
       {activeTab === 'saved' && (
         <div className="space-y-5">
-          {strategies.map(s => {
+          {strategies.length === 0 && (
+            <EmptyState
+              title="No saved strategies yet"
+              description="Create a technical strategy using indicators or AI prompts and test it against 12 months of NSE historical candles."
+              action={
+                <Button variant="primary" size="sm" onClick={() => setActiveTab('create')}>
+                  Create Strategy
+                </Button>
+              }
+            />
+          )}
+
+          {strategies.map((s) => {
             const results = s.backtestResults;
             const isBacktested = Boolean(
-              results && (
-                (results.equityCurve && results.equityCurve.length > 0) ||
-                (results.totalTrades && results.totalTrades > 0) ||
-                results.winRate > 0
-              )
+              results &&
+                ((results.equityCurve && results.equityCurve.length > 0) ||
+                  (results.totalTrades && results.totalTrades > 0) ||
+                  results.winRate > 0)
             );
             const isRunInProgress = backtestingId === s.id;
             const showTrades = showTradesId === s.id;
-            const eqCurve = results?.equityCurve && results.equityCurve.length > 1
-              ? results.equityCurve
-              : [500000, 508000, 504500, 519000, 528500];
+            const initialCap = results?.initialBalance || 500000;
+            const finalCap =
+              results?.finalBalance ||
+              Math.round(initialCap * (1 + (results?.totalReturn || 0) / 100));
+            const eqCurve =
+              results?.equityCurve && results.equityCurve.length > 1
+                ? results.equityCurve
+                : [initialCap, finalCap];
 
             const minEq = Math.min(...eqCurve);
             const maxEq = Math.max(...eqCurve);
@@ -493,192 +600,255 @@ export const StrategyBuilder: React.FC = React.memo(() => {
               })
               .join(' ');
 
-            const netPnl = (results?.finalBalance || 500000) - (results?.initialBalance || 500000);
+            const netPnl = finalCap - initialCap;
             const isPositive = (results?.totalReturn ?? 0) >= 0;
 
             return (
-              <div
-                key={s.id}
-                className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/10 rounded-2xl p-5 sm:p-6 space-y-5 shadow-sm relative overflow-hidden"
-              >
-                {/* Live Backtest Progress Overlay */}
+              <Panel key={s.id} padding="md" className="space-y-5 relative overflow-hidden">
                 {isRunInProgress && (
-                  <div className="absolute inset-0 bg-slate-950/90 z-20 flex flex-col items-center justify-center text-white p-6 text-center space-y-3">
-                    <div className="w-10 h-10 border-3 border-blue-500/20 border-t-blue-500 rounded-full animate-spin" />
+                  <div className="absolute inset-0 bg-[var(--bg-surface)]/95 z-20 flex flex-col items-center justify-center p-6 text-center space-y-3">
+                    <div className="w-9 h-9 border-2 border-[var(--brand-primary)]/25 border-t-[var(--brand-primary)] rounded-full animate-spin" />
                     <div className="space-y-1">
-                      <span className="text-xs font-bold uppercase tracking-wider text-blue-400 block">
-                        Real-Time Quantitative Backtester
+                      <span className="text-xs font-semibold text-[var(--brand-primary)] block">
+                        Running Quantitative Backtest
                       </span>
-                      <p className="text-xs font-mono text-gray-300">{backtestStepText}</p>
+                      <p className="text-xs font-mono text-[var(--text-secondary)]">
+                        {backtestStepText}
+                      </p>
                     </div>
                   </div>
                 )}
 
                 {/* Strategy Header & Controls */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-white/5 pb-4">
-                  <div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <Cpu className="w-4 h-4 text-blue-600 dark:text-sky-400" />
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">{s.name}</h3>
+                      <Cpu className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                      <h3 className="text-sm sm:text-base font-semibold text-[var(--text-primary)]">
+                        {s.name}
+                      </h3>
                       {results?.testedSymbol && (
-                        <span className="text-[10px] font-mono font-bold bg-blue-500/10 text-blue-600 dark:text-sky-400 px-2 py-0.5 rounded-full">
-                          Tested on {results.testedSymbol}
+                        <span className="text-xs font-mono font-semibold bg-[var(--brand-subtle)] text-[var(--brand-primary)] px-2 py-0.5 rounded-md">
+                          {results.testedSymbol}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">{s.description}</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{s.description}</p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
                     <select
                       value={targetSymbols[s.id] || results?.testedSymbol || 'NIFTY 50'}
-                      onChange={e => setTargetSymbols({ ...targetSymbols, [s.id]: e.target.value })}
-                      className="bg-slate-50 dark:bg-[#12182d] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-xs font-semibold rounded-xl px-3 py-2 focus:outline-none"
+                      onChange={(e) =>
+                        setTargetSymbols({ ...targetSymbols, [s.id]: e.target.value })
+                      }
+                      className="h-9 bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold rounded-lg px-2.5 focus:outline-none focus:border-[var(--brand-primary)]"
                     >
-                      {TARGET_ASSETS.map(asset => (
-                        <option key={asset.symbol} value={asset.symbol} className="bg-white dark:bg-[#0c1020]">
+                      {TARGET_ASSETS.map((asset) => (
+                        <option key={asset.symbol} value={asset.symbol}>
                           {asset.symbol}
                         </option>
                       ))}
                     </select>
 
-                    <button
-                      type="button"
-                      onClick={() => executeRealTimeBacktestWithSteps(s.id, targetSymbols[s.id] || results?.testedSymbol || 'NIFTY 50')}
-                      className="bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() =>
+                        executeRealTimeBacktestWithSteps(
+                          s.id,
+                          targetSymbols[s.id] || results?.testedSymbol || 'NIFTY 50'
+                        )
+                      }
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
-                      {isBacktested ? 'Re-Run Backtest' : 'Backtest Strategy'}
-                    </button>
+                      <span>{isBacktested ? 'Re-Run Backtest' : 'Run Backtest'}</span>
+                    </Button>
 
                     <button
                       type="button"
                       onClick={() => deleteStrategy(s.id)}
-                      className="p-2 text-slate-400 hover:text-rose-500 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer"
+                      className="p-2 text-[var(--text-muted)] hover:text-[var(--status-bear)] rounded-lg hover:bg-[var(--status-bear-bg)] transition-colors cursor-pointer"
                       title="Delete Strategy"
+                      aria-label="Delete Strategy"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* Strategy Rules Pill Strip */}
-                <div className="flex flex-wrap items-center gap-2 text-xs bg-slate-50 dark:bg-[#12182d]/60 p-3 rounded-xl border border-slate-200/60 dark:border-white/5">
-                  <span className="font-bold text-emerald-500">ENTRY:</span>
-                  <span className="font-mono text-slate-700 dark:text-gray-300">
+                {/* Strategy Rules Strip */}
+                <div className="flex flex-wrap items-center gap-2 text-xs bg-[var(--bg-elevated)]/60 p-3 rounded-lg border border-[var(--border-subtle)]">
+                  <span className="font-semibold text-[var(--status-bull)]">Entry:</span>
+                  <span className="font-mono text-[var(--text-primary)]">
                     {s.entryConditions.map(formatConditionLabel).join(' AND ')}
                   </span>
-                  <span className="text-slate-300 dark:text-gray-600 mx-1">|</span>
-                  <span className="font-bold text-rose-500">EXIT:</span>
-                  <span className="font-mono text-slate-700 dark:text-gray-300">
+                  <span className="text-[var(--border-strong)] mx-1">|</span>
+                  <span className="font-semibold text-[var(--status-bear)]">Exit:</span>
+                  <span className="font-mono text-[var(--text-primary)]">
                     {s.exitConditions.map(formatConditionLabel).join(' OR ')}
                   </span>
-                  <span className="text-slate-300 dark:text-gray-600 mx-1">|</span>
-                  <span className="font-mono text-slate-500 dark:text-gray-400">
-                    SL: <strong className="text-rose-400">{s.stopLossPercent ?? 2.5}%</strong> · TP: <strong className="text-emerald-400">{s.takeProfitPercent ?? 5.0}%</strong>
+                  <span className="text-[var(--border-strong)] mx-1">|</span>
+                  <span className="font-mono text-[var(--text-secondary)]">
+                    SL{' '}
+                    <strong className="text-[var(--status-bear)]">
+                      {s.stopLossPercent ?? 2.5}%
+                    </strong>{' '}
+                    · TP{' '}
+                    <strong className="text-[var(--status-bull)]">
+                      {s.takeProfitPercent ?? 5.0}%
+                    </strong>
                   </span>
                 </div>
 
-                {/* Real-Time Backtest Results Dashboard */}
+                {/* Real-Time Backtest Results */}
                 {isBacktested && results ? (
                   <div className="space-y-4">
-                    {/* Feed Source Banner */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-gray-400">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
                       <span className="flex items-center gap-1.5 font-mono">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-bull)]" />
                         {results.dataFeedSource || '12-Month NSE Historical Candle Simulation'}
                       </span>
-                      <span className="font-mono">
-                        Initial Capital: ₹5,00,000 → Final: <strong className={isPositive ? 'text-emerald-500' : 'text-rose-500'}>₹{(results.finalBalance || Math.round(500000 * (1 + (results.totalReturn || 0) / 100))).toLocaleString('en-IN')}</strong>
+                      <span className="font-mono tabular-nums">
+                        {formatINR(initialCap, { decimals: 0 })} →{' '}
+                        <strong
+                          className={
+                            isPositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                          }
+                        >
+                          {formatINR(finalCap, { decimals: 0 })}
+                        </strong>
                       </span>
                     </div>
 
                     {/* 6-Metric Quantitative Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                      <div className="bg-slate-50 dark:bg-[#12182d] border border-slate-200/60 dark:border-white/5 p-3 rounded-xl">
-                        <span className="text-[10px] font-mono uppercase text-slate-400 block">Win Rate</span>
-                        <span className="text-base font-bold font-mono text-slate-900 dark:text-white">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                      <div className="bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-3 rounded-lg">
+                        <span className="text-xs text-[var(--text-secondary)] block">Win Rate</span>
+                        <span className="text-base font-bold font-mono tabular-nums text-[var(--text-primary)]">
                           {results.winRate}%
                         </span>
                         {results.totalTrades !== undefined && (
-                          <span className="text-[10px] text-slate-400 block font-mono">
-                            {results.profitableTrades ?? Math.round((results.winRate / 100) * results.totalTrades)}/{results.totalTrades} wins
+                          <span className="text-xs text-[var(--text-muted)] block font-mono tabular-nums">
+                            {results.profitableTrades ??
+                              Math.round((results.winRate / 100) * results.totalTrades)}
+                            /{results.totalTrades} wins
                           </span>
                         )}
                       </div>
 
-                      <div className="bg-slate-50 dark:bg-[#12182d] border border-slate-200/60 dark:border-white/5 p-3 rounded-xl">
-                        <span className="text-[10px] font-mono uppercase text-slate-400 block">Net Return</span>
-                        <span className={`text-base font-bold font-mono ${isPositive ? 'text-emerald-500' : 'text-rose-500'}`}>
-                          {isPositive ? '+' : ''}{results.totalReturn}%
+                      <div className="bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-3 rounded-lg">
+                        <span className="text-xs text-[var(--text-secondary)] block">
+                          Net Return
                         </span>
-                        <span className={`text-[10px] block font-mono ${netPnl >= 0 ? 'text-emerald-500/80' : 'text-rose-500/80'}`}>
-                          {netPnl >= 0 ? '+' : ''}₹{Math.round(netPnl).toLocaleString('en-IN')}
+                        <span
+                          className={`text-base font-bold font-mono tabular-nums ${
+                            isPositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                          }`}
+                        >
+                          {formatPercent(results.totalReturn)}
+                        </span>
+                        <span
+                          className={`text-xs block font-mono tabular-nums ${
+                            netPnl >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                          }`}
+                        >
+                          {formatSignedINR(netPnl, 0)}
                         </span>
                       </div>
 
-                      <div className="bg-slate-50 dark:bg-[#12182d] border border-slate-200/60 dark:border-white/5 p-3 rounded-xl">
-                        <span className="text-[10px] font-mono uppercase text-slate-400 block">Profit Factor</span>
-                        <span className="text-base font-bold font-mono text-blue-600 dark:text-sky-400">
+                      <div className="bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-3 rounded-lg">
+                        <span className="text-xs text-[var(--text-secondary)] block">
+                          Profit Factor
+                        </span>
+                        <span className="text-base font-bold font-mono tabular-nums text-[var(--brand-primary)]">
                           {results.profitFactor}x
                         </span>
-                        <span className="text-[10px] text-slate-400 block font-mono">
-                          {results.profitFactor >= 1.5 ? 'Strong Edge' : results.profitFactor >= 1.0 ? 'Positive' : 'Weak'}
+                        <span className="text-xs text-[var(--text-muted)] block font-mono">
+                          {results.profitFactor >= 1.5
+                            ? 'Strong Edge'
+                            : results.profitFactor >= 1.0
+                            ? 'Positive'
+                            : 'Weak'}
                         </span>
                       </div>
 
-                      <div className="bg-slate-50 dark:bg-[#12182d] border border-slate-200/60 dark:border-white/5 p-3 rounded-xl">
-                        <span className="text-[10px] font-mono uppercase text-slate-400 block">Max Drawdown</span>
-                        <span className="text-base font-bold font-mono text-amber-500">
+                      <div className="bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-3 rounded-lg">
+                        <span className="text-xs text-[var(--text-secondary)] block">
+                          Max Drawdown
+                        </span>
+                        <span className="text-base font-bold font-mono tabular-nums text-[var(--status-warn)]">
                           -{results.maxDrawdown}%
                         </span>
-                        <span className="text-[10px] text-slate-400 block font-mono">Peak-to-Valley</span>
-                      </div>
-
-                      <div className="bg-slate-50 dark:bg-[#12182d] border border-slate-200/60 dark:border-white/5 p-3 rounded-xl">
-                        <span className="text-[10px] font-mono uppercase text-slate-400 block">Avg Win / Loss</span>
-                        <span className="text-xs font-bold font-mono text-emerald-500 block">
-                          +₹{(results.avgWin || 6400).toLocaleString('en-IN')}
-                        </span>
-                        <span className="text-[10px] font-mono text-rose-400 block">
-                          -₹{(results.avgLoss || 3100).toLocaleString('en-IN')}
+                        <span className="text-xs text-[var(--text-muted)] block">
+                          Peak-to-valley
                         </span>
                       </div>
 
-                      <div className="bg-slate-50 dark:bg-[#12182d] border border-slate-200/60 dark:border-white/5 p-3 rounded-xl">
-                        <span className="text-[10px] font-mono uppercase text-slate-400 block">Expectancy</span>
-                        <span className={`text-base font-bold font-mono ${(results.expectancy ?? 1200) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                          {(results.expectancy ?? 1200) >= 0 ? '+' : ''}₹{(results.expectancy ?? 1200).toLocaleString('en-IN')}
+                      <div className="bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-3 rounded-lg">
+                        <span className="text-xs text-[var(--text-secondary)] block">
+                          Avg Win / Loss
                         </span>
-                        <span className="text-[10px] text-slate-400 block font-mono">per trade</span>
+                        <span className="text-xs font-bold font-mono tabular-nums text-[var(--status-bull)] block mt-0.5">
+                          {formatSignedINR(results.avgWin ?? 0, 0)}
+                        </span>
+                        <span className="text-xs font-mono tabular-nums text-[var(--status-bear)] block">
+                          -{formatINR(results.avgLoss ?? 0, { decimals: 0 })}
+                        </span>
+                      </div>
+
+                      <div className="bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-3 rounded-lg">
+                        <span className="text-xs text-[var(--text-secondary)] block">
+                          Expectancy
+                        </span>
+                        <span
+                          className={`text-base font-bold font-mono tabular-nums ${
+                            (results.expectancy ?? 0) >= 0
+                              ? 'text-[var(--status-bull)]'
+                              : 'text-[var(--status-bear)]'
+                          }`}
+                        >
+                          {formatSignedINR(results.expectancy ?? 0, 0)}
+                        </span>
+                        <span className="text-xs text-[var(--text-muted)] block">per trade</span>
                       </div>
                     </div>
 
-                    {/* Equity Curve Visual Chart */}
-                    <div className="bg-slate-50 dark:bg-[#090d16] border border-slate-200/60 dark:border-white/5 rounded-xl p-4 space-y-2">
+                    {/* Equity Curve Sparkline */}
+                    <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)] rounded-xl p-4 space-y-2">
                       <div className="flex justify-between items-center text-xs">
-                        <span className="font-bold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
-                          <TrendingUp className="w-3.5 h-3.5 text-emerald-500" /> 12-Month Equity Growth Curve
+                        <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                          <TrendingUp className="w-3.5 h-3.5 text-[var(--status-bull)]" />
+                          <span>12-Month Equity Growth Curve</span>
                         </span>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {eqCurve.length} Portfolio Checkpoints
+                        <span className="text-xs font-mono text-[var(--text-muted)]">
+                          {formatNumberIN(eqCurve.length)} checkpoints
                         </span>
                       </div>
                       <div className="h-24 w-full">
-                        <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="w-full h-full overflow-visible">
+                        <svg
+                          viewBox="0 0 100 40"
+                          preserveAspectRatio="none"
+                          className="w-full h-full overflow-visible"
+                        >
                           <defs>
                             <linearGradient id={`eq-grad-${s.id}`} x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor={isPositive ? '#10b981' : '#f43f5e'} stopOpacity="0.3" />
-                              <stop offset="100%" stopColor={isPositive ? '#10b981' : '#f43f5e'} stopOpacity="0.0" />
+                              <stop
+                                offset="0%"
+                                stopColor={isPositive ? '#16A34A' : '#DC2626'}
+                                stopOpacity="0.28"
+                              />
+                              <stop
+                                offset="100%"
+                                stopColor={isPositive ? '#16A34A' : '#DC2626'}
+                                stopOpacity="0.0"
+                              />
                             </linearGradient>
                           </defs>
-                          <polygon
-                            points={`0,40 ${svgPoints} 100,40`}
-                            fill={`url(#eq-grad-${s.id})`}
-                          />
+                          <polygon points={`0,40 ${svgPoints} 100,40`} fill={`url(#eq-grad-${s.id})`} />
                           <polyline
                             fill="none"
-                            stroke={isPositive ? '#10b981' : '#f43f5e'}
+                            stroke={isPositive ? '#16A34A' : '#DC2626'}
                             strokeWidth="1.5"
                             points={svgPoints}
                           />
@@ -686,19 +856,20 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                       </div>
                     </div>
 
-                    {/* AI Quantitative Audit & Parameter Trainer */}
-                    <div className="bg-blue-500/5 border border-blue-500/20 rounded-xl p-4 space-y-3">
+                    {/* AI Quantitative Audit */}
+                    <div className="bg-[var(--brand-subtle)] border border-[var(--brand-primary)]/20 rounded-xl p-4 space-y-2.5">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <BrainCircuit className="w-4 h-4 text-blue-500" />
-                          <span className="text-xs font-bold text-slate-900 dark:text-white">
-                            AI Quantitative Strategy Audit & Parameter Trainer
+                          <BrainCircuit className="w-4 h-4 text-[var(--brand-primary)]" />
+                          <span className="text-xs font-semibold text-[var(--text-primary)]">
+                            AI Quantitative Strategy Audit
                           </span>
                         </div>
 
                         {results.aiOptimization && (
-                          <button
-                            type="button"
+                          <Button
+                            variant="primary"
+                            size="sm"
                             onClick={() =>
                               handleApplyAiOptimization(
                                 s,
@@ -706,48 +877,76 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                                 results.aiOptimization!.suggestedTakeProfit
                               )
                             }
-                            className="bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-sm"
                           >
                             <Zap className="w-3.5 h-3.5" />
-                            Apply AI Tuning (SL {results.aiOptimization.suggestedStopLoss}% / TP {results.aiOptimization.suggestedTakeProfit}%)
-                          </button>
+                            <span>
+                              Apply Tuning (SL {results.aiOptimization.suggestedStopLoss}% / TP{' '}
+                              {results.aiOptimization.suggestedTakeProfit}%)
+                            </span>
+                          </Button>
                         )}
                       </div>
 
-                      <div className="text-xs text-slate-700 dark:text-gray-300 leading-relaxed whitespace-pre-line font-sans">
+                      <div className="text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
                         {s.backtestAudit ||
-                          `• Strategy achieved a ${results.winRate}% win rate and ${results.profitFactor} profit factor on ${results.testedSymbol || 'NIFTY 50'}.\n• Maintaining a disciplined 1:2+ Risk-to-Reward ratio keeps expectancy positive across volatile market regimes.`}
+                          `• Strategy achieved a ${results.winRate}% win rate and ${results.profitFactor} profit factor on ${
+                            results.testedSymbol || 'NIFTY 50'
+                          }.\n• Maintaining a disciplined 1:2+ risk-to-reward ratio preserves positive expectancy across volatile sessions.`}
                       </div>
                     </div>
 
                     {/* Simulated Trades Ledger */}
                     {s.backtestTrades && s.backtestTrades.length > 0 && (
-                      <div className="border-t border-slate-100 dark:border-white/5 pt-3">
+                      <div className="border-t border-[var(--border-subtle)] pt-3">
                         <button
                           type="button"
                           onClick={() => setShowTradesId(showTrades ? null : s.id)}
-                          className="flex items-center justify-between w-full text-xs text-blue-600 dark:text-sky-400 font-bold hover:underline cursor-pointer"
+                          className="flex items-center justify-between w-full text-xs text-[var(--brand-primary)] font-semibold hover:underline cursor-pointer"
                         >
-                          <span>View Executed Backtest Trades ({s.backtestTrades.length} recent trades)</span>
-                          {showTrades ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          <span>
+                            Executed Backtest Trades ({s.backtestTrades.length} recent trades)
+                          </span>
+                          {showTrades ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
                         </button>
 
                         {showTrades && (
-                          <div className="mt-3 max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 text-xs font-mono">
+                          <div className="mt-3 max-h-56 overflow-y-auto rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs font-mono">
                             {s.backtestTrades.map((t, idx) => (
-                              <div key={idx} className="p-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50 dark:bg-[#0b0e14]/60">
+                              <div
+                                key={idx}
+                                className="p-3 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-elevated)]/40"
+                              >
                                 <div>
-                                  <span className="text-slate-900 dark:text-white font-bold">{t.entryDate} → {t.exitDate}</span>
-                                  <span className="text-[10px] text-slate-400 block">
-                                    {t.quantity} qty · Entry ₹{t.entryPrice} → Exit ₹{t.exitPrice} ({t.exitReason})
+                                  <span className="text-[var(--text-primary)] font-semibold">
+                                    {t.entryDate} → {t.exitDate}
+                                  </span>
+                                  <span className="text-xs text-[var(--text-secondary)] block mt-0.5">
+                                    {formatNumberIN(t.quantity)} qty · Entry {formatINR(t.entryPrice)}{' '}
+                                    → Exit {formatINR(t.exitPrice)} ({t.exitReason})
                                   </span>
                                 </div>
-                                <div className="text-right">
-                                  <span className={t.pnl >= 0 ? 'text-emerald-500 font-bold' : 'text-rose-500 font-bold'}>
-                                    {t.pnl >= 0 ? '+' : ''}₹{t.pnl.toLocaleString('en-IN')}
+                                <div className="text-right tabular-nums">
+                                  <span
+                                    className={
+                                      t.pnl >= 0
+                                        ? 'text-[var(--status-bull)] font-semibold'
+                                        : 'text-[var(--status-bear)] font-semibold'
+                                    }
+                                  >
+                                    {formatSignedINR(t.pnl)}
                                   </span>
-                                  <span className={`block text-[10px] ${t.pnlPercent >= 0 ? 'text-emerald-500' : 'text-rose-400'}`}>
-                                    {t.pnlPercent >= 0 ? '+' : ''}{t.pnlPercent}%
+                                  <span
+                                    className={`block text-xs ${
+                                      t.pnlPercent >= 0
+                                        ? 'text-[var(--status-bull)]'
+                                        : 'text-[var(--status-bear)]'
+                                    }`}
+                                  >
+                                    {formatPercent(t.pnlPercent)}
                                   </span>
                                 </div>
                               </div>
@@ -758,33 +957,35 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                     )}
                   </div>
                 ) : (
-                  <div className="bg-slate-50 dark:bg-white/[0.02] border border-dashed border-slate-200 dark:border-white/10 rounded-xl p-6 text-center space-y-2">
-                    <p className="text-xs text-slate-600 dark:text-gray-300 font-semibold">
+                  <div className="bg-[var(--bg-elevated)]/40 border border-dashed border-[var(--border-strong)] rounded-xl p-6 text-center space-y-1.5">
+                    <p className="text-xs text-[var(--text-primary)] font-semibold">
                       Ready for 12-Month Historical Backtest
                     </p>
-                    <p className="text-[11px] text-slate-400">
-                      Select an instrument above and click <strong>Backtest Strategy</strong> to simulate real-time trades, equity curve, and AI parameter optimization.
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Select an instrument above and click{' '}
+                      <strong className="text-[var(--text-primary)]">Run Backtest</strong> to evaluate
+                      historical performance and trade logs.
                     </p>
                   </div>
                 )}
 
-                {/* Auto-Trade Toggle Footer */}
-                <div className="pt-2 border-t border-slate-100 dark:border-white/5 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500 dark:text-gray-400">
-                    Paper Auto-Execution on Live Market Ticks
+                {/* Auto-Trade Footer */}
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    Paper Auto-Execution on Live Ticks
                   </span>
                   <button
                     type="button"
                     onClick={() => toggleAutoTrade(s.id)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition border flex items-center gap-1.5 cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition border flex items-center gap-1.5 cursor-pointer ${
                       s.isAutoTradeActive
-                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-                        : 'bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-gray-400 border-slate-200 dark:border-white/10'
+                        ? 'bg-[var(--status-bull-bg)] text-[var(--status-bull)] border-[var(--status-bull)]/30'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                     }`}
                   >
                     {s.isAutoTradeActive ? (
                       <>
-                        <ToggleRight className="w-4 h-4 text-emerald-500" />
+                        <ToggleRight className="w-4 h-4 text-[var(--status-bull)]" />
                         <span>Auto-Trade: ON</span>
                       </>
                     ) : (
@@ -795,7 +996,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                     )}
                   </button>
                 </div>
-              </div>
+              </Panel>
             );
           })}
         </div>

@@ -4,10 +4,11 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
 import { useMainApp, useActiveAsset } from '../store';
 import { Check, ShieldCheck } from 'lucide-react';
 import { StockChart } from './StockChart';
+import { formatINR, formatPercent } from '../utils/currency';
+import { Button, Panel, SegmentedControl, Input } from './ui';
 
 interface TradeScreenProps {
   onSuccess: () => void;
@@ -17,7 +18,7 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
   const { addOrder, user, isMarketOpen, enforceMarketHours } = useMainApp();
   const { selectedAsset } = useActiveAsset();
   const isTradingBlocked = enforceMarketHours && !isMarketOpen;
-  
+
   const [direction, setDirection] = useState<'Buy' | 'Sell'>('Buy');
   const [orderType, setOrderType] = useState<'Market' | 'Limit' | 'Stop-Loss'>('Market');
   const [qty, setQty] = useState<number>(50);
@@ -53,11 +54,12 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
     }
   }, [selectedAsset.symbol]);
 
-  const activePrice = orderType === 'Market' ? selectedAsset.ltp : parseFloat(limitPrice) || selectedAsset.ltp;
+  const activePrice =
+    orderType === 'Market' ? selectedAsset.ltp : parseFloat(limitPrice) || selectedAsset.ltp;
 
-  const { safeQty, autoSLPrice, marginRequired, taxesAndCharges } = React.useMemo(() => {
+  const { safeQty, autoSLPrice, marginRequired } = React.useMemo(() => {
     const userBalance = user?.virtualBalance || 500000;
-    const riskCapital = userBalance * 0.01; // 1% risk rule
+    const riskCapital = userBalance * 0.01;
     const slVal = parseFloat(stopLoss);
     const hasSL = !isNaN(slVal) && slVal > 0;
     const slPrice = hasSL
@@ -69,13 +71,11 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
     const riskPerShare = Math.max(0.05, Math.abs(activePrice - slPrice));
     const recommendedQty = Math.max(1, Math.floor(riskCapital / riskPerShare));
     const marginReq = activePrice * qty;
-    const taxes = Number((marginReq * 0.0012).toFixed(2));
 
     return {
       safeQty: recommendedQty,
       autoSLPrice: slPrice,
       marginRequired: marginReq,
-      taxesAndCharges: taxes
     };
   }, [user?.virtualBalance, stopLoss, direction, activePrice, qty]);
 
@@ -86,10 +86,8 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
     }
   };
 
-  const estimatedBrokerage = direction === 'Buy' && orderType === 'Market' ? 20.0 : 0.0;
-
   const handleQtyStep = (amt: number) => {
-    setQty(prev => Math.max(1, prev + amt));
+    setQty((prev) => Math.max(1, prev + amt));
   };
 
   const handleOrderSubmission = (e: React.FormEvent) => {
@@ -133,7 +131,7 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
       price: parsedLimit,
       triggerPrice: parsedTrigger,
       stopLoss: parsedSL,
-      target: parsedTarget
+      target: parsedTarget,
     });
 
     setFeedback(res);
@@ -146,124 +144,121 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
   if (!user) return null;
 
   return (
-    <div className="space-y-5 pb-20 max-w-5xl mx-auto w-full">
+    <div className="space-y-5 pb-20 w-full">
       {/* Asset Header */}
-      <div className="flex justify-between items-center bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl p-4 shadow-sm">
-        <div>
-          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">{selectedAsset.symbol}</h2>
-          <span className="text-xs text-slate-500 dark:text-gray-400 block">{selectedAsset.name}</span>
+      <Panel padding="sm" className="flex justify-between items-center gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold font-mono text-[var(--text-primary)] truncate">
+            {selectedAsset.symbol}
+          </h2>
+          <span className="text-xs text-[var(--text-secondary)] block truncate">
+            {selectedAsset.name}
+          </span>
         </div>
 
-        <div className="text-right">
-          <span className="text-lg font-extrabold text-slate-900 dark:text-white font-mono block">
-            ₹{selectedAsset.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+        <div className="text-right shrink-0">
+          <span className="text-lg sm:text-xl font-bold text-[var(--text-primary)] font-mono tabular-nums block">
+            {formatINR(selectedAsset.ltp)}
           </span>
-          <span className={`text-xs font-mono font-bold ${selectedAsset.change >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-            {selectedAsset.change >= 0 ? '+' : ''}{selectedAsset.change.toFixed(2)}%
+          <span
+            className={`text-xs font-mono font-semibold tabular-nums ${
+              selectedAsset.change >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+            }`}
+          >
+            {formatPercent(selectedAsset.change)}
           </span>
         </div>
-      </div>
+      </Panel>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Column: Chart */}
-        <div className="lg:col-span-7 space-y-4">
-          <StockChart height={340} showControls={true} />
+        <div className="lg:col-span-7 space-y-4 min-w-0">
+          <StockChart height={360} showControls={true} />
         </div>
 
-        {/* Right Column: Clean Order Ticket */}
-        <div className="lg:col-span-5 bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl p-5 shadow-sm relative overflow-hidden">
-          <AnimatePresence>
-            {feedback && (
-              <div className="absolute inset-0 bg-white/95 dark:bg-[#0b0e14]/95 flex flex-col items-center justify-center z-10 p-6 text-center">
-                {feedback.success ? (
-                  <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="space-y-3">
-                    <div className="w-12 h-12 bg-emerald-500/10 border border-emerald-500/20 rounded-full flex items-center justify-center mx-auto text-emerald-500">
-                      <Check className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">Order Executed</h3>
-                    <p className="text-xs text-slate-500 dark:text-gray-400">{feedback.message}</p>
-                  </motion.div>
-                ) : (
-                  <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="space-y-3">
-                    <div className="w-12 h-12 bg-rose-500/10 border border-rose-500/20 rounded-full flex items-center justify-center mx-auto text-rose-500 font-bold text-lg">
-                      !
-                    </div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">Order Rejected</h3>
-                    <p className="text-xs text-rose-500 max-w-xs">{feedback.message}</p>
-                    <button
-                      type="button"
-                      onClick={() => setFeedback(null)}
-                      className="mt-2 px-4 py-2 bg-slate-100 dark:bg-white/10 rounded-xl text-xs font-semibold text-slate-900 dark:text-white"
-                    >
-                      Adjust Order
-                    </button>
-                  </motion.div>
-                )}
-              </div>
-            )}
-          </AnimatePresence>
+        {/* Right Column: Sticky Order Ticket */}
+        <Panel padding="md" className="lg:col-span-5 lg:sticky lg:top-6 relative overflow-hidden">
+          {feedback && (
+            <div className="absolute inset-0 bg-[var(--bg-surface)] flex flex-col items-center justify-center z-10 p-6 text-center">
+              {feedback.success ? (
+                <div className="space-y-3">
+                  <div className="w-12 h-12 bg-[var(--status-bull-bg)] rounded-full flex items-center justify-center mx-auto text-[var(--status-bull)]">
+                    <Check className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-base font-bold text-[var(--text-primary)]">Order Executed</h3>
+                  <p className="text-xs text-[var(--text-secondary)]">{feedback.message}</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="w-12 h-12 bg-[var(--status-bear-bg)] rounded-full flex items-center justify-center mx-auto text-[var(--status-bear)] font-bold text-lg">
+                    !
+                  </div>
+                  <h3 className="text-base font-bold text-[var(--text-primary)]">Order Rejected</h3>
+                  <p className="text-xs text-[var(--status-bear)] max-w-xs">{feedback.message}</p>
+                  <Button variant="secondary" size="sm" onClick={() => setFeedback(null)}>
+                    Adjust Order
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
 
           <form onSubmit={handleOrderSubmission} className="space-y-4">
-            {/* Buy / Sell Toggle */}
-            <div className="grid grid-cols-2 bg-slate-100 dark:bg-white/5 rounded-xl p-1 border border-slate-200 dark:border-white/5">
+            {/* Buy / Sell Segmented Toggle */}
+            <div className="grid grid-cols-2 bg-[var(--bg-elevated)] rounded-lg p-1 border border-[var(--border-subtle)] gap-1">
               <button
                 type="button"
                 onClick={() => setDirection('Buy')}
-                className={`py-2.5 text-xs font-bold rounded-lg transition ${
+                className={`h-9 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                   direction === 'Buy'
-                    ? 'bg-emerald-600 text-white shadow'
-                    : 'text-slate-500 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-[var(--status-bull)] text-white shadow-[var(--shadow-surface)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                Buy (Go Long)
+                Buy (Long)
               </button>
               <button
                 type="button"
                 onClick={() => setDirection('Sell')}
-                className={`py-2.5 text-xs font-bold rounded-lg transition ${
+                className={`h-9 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                   direction === 'Sell'
-                    ? 'bg-rose-600 text-white shadow'
-                    : 'text-slate-500 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-[var(--status-bear)] text-white shadow-[var(--shadow-surface)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                Sell (Go Short)
+                Sell (Short)
               </button>
             </div>
 
             {/* Order Type Toggle */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 block">Execution Type</label>
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-white/5 rounded-xl p-1 border border-slate-200 dark:border-white/5">
-                {(['Market', 'Limit', 'Stop-Loss'] as const).map(type => (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => setOrderType(type)}
-                    className={`py-2 text-xs font-bold rounded-lg transition flex flex-col items-center justify-center ${
-                      orderType === type
-                        ? 'bg-white dark:bg-white/10 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-500 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <span>{type}</span>
-                    <span className="text-[9px] font-normal opacity-75 hidden sm:inline">
-                      {type === 'Market' ? 'Instant' : type === 'Limit' ? 'Set Price' : 'Protect Risk'}
-                    </span>
-                  </button>
-                ))}
-              </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)] block">
+                Execution Type
+              </label>
+              <SegmentedControl
+                value={orderType}
+                onChange={setOrderType}
+                fullWidth
+                items={[
+                  { key: 'Market', label: 'Market' },
+                  { key: 'Limit', label: 'Limit' },
+                  { key: 'Stop-Loss', label: 'Stop-Loss' },
+                ]}
+              />
             </div>
 
             {/* 1-Click Safe Position Size Helper */}
-            <div className="flex items-center justify-between bg-blue-500/5 dark:bg-sky-500/5 border border-blue-500/15 dark:border-sky-500/15 rounded-xl px-3 py-2 text-xs">
-              <span className="text-slate-600 dark:text-gray-300 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0" />
-                <span>Safe Size (1% Risk Rule): <strong className="font-mono text-slate-900 dark:text-white">{safeQty} shares</strong></span>
+            <div className="flex items-center justify-between bg-[var(--brand-subtle)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-xs gap-2">
+              <span className="text-[var(--text-primary)] flex items-center gap-1.5 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                <span className="truncate">
+                  1% Risk Size: <strong className="font-mono tabular-nums">{safeQty} shares</strong>
+                </span>
               </span>
               <button
                 type="button"
                 onClick={handleApplySafeSizing}
-                className="text-blue-600 dark:text-sky-400 hover:underline font-bold text-xs cursor-pointer"
+                className="text-[var(--brand-primary)] hover:underline font-semibold text-xs cursor-pointer shrink-0"
               >
                 Use Safe Qty
               </button>
@@ -271,13 +266,15 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
 
             {/* Quantity & Price */}
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 block">Number of Shares</label>
-                <div className="flex bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl p-1 items-center justify-between">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)] block">
+                  Quantity
+                </label>
+                <div className="flex h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-1 items-center justify-between">
                   <button
                     type="button"
                     onClick={() => handleQtyStep(-10)}
-                    className="w-8 h-8 rounded-lg hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-gray-300 font-bold"
+                    className="w-8 h-8 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold cursor-pointer"
                   >
                     -
                   </button>
@@ -286,120 +283,101 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
                     min="1"
                     value={qty}
                     onChange={(e) => setQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                    className="w-16 text-center bg-transparent font-extrabold text-sm text-slate-900 dark:text-white font-mono focus:outline-none"
+                    className="w-16 text-center bg-transparent font-semibold text-sm text-[var(--text-primary)] font-mono tabular-nums focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => handleQtyStep(10)}
-                    className="w-8 h-8 rounded-lg hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-gray-300 font-bold"
+                    className="w-8 h-8 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold cursor-pointer"
                   >
                     +
                   </button>
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 block">
-                  {orderType === 'Market' ? 'Market Price' : 'Your Desired Price (₹)'}
-                </label>
-                <input
-                  type="text"
-                  disabled={orderType === 'Market'}
-                  value={orderType === 'Market' ? `₹${selectedAsset.ltp.toFixed(2)}` : limitPrice}
-                  onChange={e => setLimitPrice(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-sky-500 disabled:opacity-60"
-                />
-              </div>
+              <Input
+                label={orderType === 'Market' ? 'Market Price' : 'Limit Price (₹)'}
+                type="text"
+                disabled={orderType === 'Market'}
+                value={orderType === 'Market' ? formatINR(selectedAsset.ltp) : limitPrice}
+                onChange={(e) => setLimitPrice(e.target.value)}
+                className="font-mono tabular-nums"
+              />
             </div>
 
             {/* Stop Loss & Target */}
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 block">
-                  Stop-Loss Price (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.05"
-                  placeholder="Exit if loss reaches ₹"
-                  value={stopLoss}
-                  onChange={e => setStopLoss(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 block">
-                  Target Profit Price (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.05"
-                  placeholder="Exit when profit reaches ₹"
-                  value={target}
-                  onChange={e => setTarget(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
-                />
-              </div>
+              <Input
+                label="Stop-Loss (₹)"
+                type="number"
+                step="0.05"
+                placeholder="Optional S/L"
+                value={stopLoss}
+                onChange={(e) => setStopLoss(e.target.value)}
+                className="font-mono tabular-nums"
+              />
+              <Input
+                label="Target Price (₹)"
+                type="number"
+                step="0.05"
+                placeholder="Optional Target"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                className="font-mono tabular-nums"
+              />
             </div>
 
             {orderType === 'Stop-Loss' && (
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 block">Trigger Activation Price (₹)</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  required
-                  value={triggerPrice}
-                  onChange={e => setTriggerPrice(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
-                />
-              </div>
+              <Input
+                label="Trigger Activation Price (₹)"
+                type="number"
+                step="0.05"
+                required
+                value={triggerPrice}
+                onChange={(e) => setTriggerPrice(e.target.value)}
+                className="font-mono tabular-nums"
+              />
             )}
 
             {/* Order Summary */}
-            <div className="bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/5 rounded-xl p-3.5 space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-500 dark:text-gray-400">
-                <span>Total Trade Cost</span>
-                <span className="font-mono text-slate-900 dark:text-white font-semibold">
-                  ₹{marginRequired.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between text-[var(--text-secondary)]">
+                <span>Order Value</span>
+                <span className="font-mono tabular-nums text-[var(--text-primary)] font-semibold">
+                  {formatINR(marginRequired)}
                 </span>
               </div>
-              <div className="flex justify-between text-slate-500 dark:text-gray-400">
-                <span>Simulated Brokerage & Taxes</span>
-                <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
-                  ₹0.00 (Free Paper Trading)
+              <div className="flex justify-between text-[var(--text-secondary)]">
+                <span>Simulated Brokerage &amp; Taxes</span>
+                <span className="font-mono tabular-nums text-[var(--status-bull)] font-semibold">
+                  {formatINR(0)} (Paper Trading)
                 </span>
               </div>
-              <div className="flex justify-between font-bold text-slate-900 dark:text-white pt-1.5 border-t border-slate-200 dark:border-white/5">
-                <span>Cash Needed to Trade</span>
-                <span className="font-mono">
-                  ₹{marginRequired.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                </span>
+              <div className="flex justify-between font-semibold text-[var(--text-primary)] pt-2 border-t border-[var(--border-subtle)]">
+                <span>Cash Needed</span>
+                <span className="font-mono tabular-nums">{formatINR(marginRequired)}</span>
               </div>
             </div>
 
             {isTradingBlocked && (
-              <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-3 text-xs text-amber-700 dark:text-amber-300">
-                Indian markets are currently closed. You can disable "Enforce Market Hours" in Settings to practice 24/7.
+              <div className="bg-[var(--status-warn-bg)] border border-[var(--border-subtle)] rounded-lg p-3 text-xs text-[var(--status-warn)]">
+                Indian markets are currently closed. You can disable &ldquo;Enforce Market Hours&rdquo; in Profile Settings to practice 24/7.
               </div>
             )}
 
-            <button
+            <Button
               type="submit"
               disabled={isTradingBlocked}
-              className={`w-full text-white font-bold py-3.5 rounded-xl text-sm transition ${
-                isTradingBlocked
-                  ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 cursor-not-allowed'
-                  : direction === 'Buy'
-                  ? 'bg-emerald-600 hover:bg-emerald-500 cursor-pointer'
-                  : 'bg-rose-600 hover:bg-rose-500 cursor-pointer'
-              }`}
+              variant={isTradingBlocked ? 'secondary' : direction === 'Buy' ? 'bull' : 'bear'}
+              size="lg"
+              fullWidth
             >
-              {isTradingBlocked ? 'Markets Closed' : `Place ${direction} Order (₹${marginRequired.toLocaleString('en-IN', { maximumFractionDigits: 0 })})`}
-            </button>
+              {isTradingBlocked
+                ? 'Markets Closed'
+                : `Place ${direction} Order (${formatINR(marginRequired, { decimals: 0 })})`}
+            </Button>
           </form>
-        </div>
+        </Panel>
       </div>
     </div>
   );

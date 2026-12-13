@@ -4,12 +4,26 @@
  */
 
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
 import { useMainApp, useMarketData } from '../store';
-import { 
-  TrendingUp, ArrowRight, Search, X, Briefcase, BrainCircuit, BookOpen, Shield
+import {
+  TrendingUp,
+  ArrowRight,
+  Search,
+  Briefcase,
+  BrainCircuit,
+  BookOpen,
+  Shield,
 } from 'lucide-react';
 import { getWeeklyExpiriesForUnderlier } from '../derivativesUtils';
+import { formatINR, formatSignedINR, formatPercent } from '../utils/currency';
+import {
+  Button,
+  Panel,
+  SectionHeader,
+  SegmentedControl,
+  Modal,
+  EmptyState,
+} from './ui';
 
 interface DashboardProps {
   onNavigate: (tab: string, arg?: any) => void;
@@ -20,14 +34,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
   const { livePositions, instruments = [], futures = [], setSelectedAssetBySymbol } = useMarketData();
   const positions = livePositions && livePositions.length > 0 ? livePositions : basePositions;
 
-  // Filter indices list
   const indicesList = React.useMemo(() => {
-    return (instruments || []).filter(inst => 
+    return (instruments || []).filter((inst) =>
       ['NIFTY 50', 'BANKNIFTY', 'SENSEX', 'FINNIFTY'].includes(inst.symbol)
     );
   }, [instruments]);
 
-  // Search overlay states
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSearchTab, setSelectedSearchTab] = useState<'All' | 'Stocks' | 'Futures' | 'Options'>('All');
@@ -42,44 +54,47 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
     const currentInst = instrumentsRef.current || [];
     const currentFut = futuresRef.current || [];
     return [
-      ...currentInst.map(inst => ({
+      ...currentInst.map((inst) => ({
         symbol: inst.symbol,
         name: inst.name,
         ltp: inst.ltp,
         change: inst.change,
         type: 'Stock' as const,
       })),
-      ...currentFut.map(fut => ({
+      ...currentFut.map((fut) => ({
         symbol: fut.symbol,
         name: fut.name,
         ltp: fut.ltp,
         change: fut.change,
         type: 'Future' as const,
       })),
-      ...['NIFTY', 'BANKNIFTY', 'RELIANCE', 'TCS', 'INFY', 'SBIN', 'HDFCBANK', 'ICICIBANK', 'TATAMOTORS'].flatMap(underlier => {
-        const underlierInst = currentInst.find(i => i.symbol === (underlier === 'NIFTY' ? 'NIFTY 50' : underlier));
-        const spot = underlierInst ? underlierInst.ltp : (underlier === 'BANKNIFTY' ? 52410.50 : 2980.40);
+      ...['NIFTY', 'BANKNIFTY', 'RELIANCE', 'TCS', 'INFY', 'SBIN', 'HDFCBANK', 'ICICIBANK', 'TATAMOTORS'].flatMap((underlier) => {
+        const underlierInst = currentInst.find((i) => i.symbol === (underlier === 'NIFTY' ? 'NIFTY 50' : underlier));
+        const spot = underlierInst ? underlierInst.ltp : underlier === 'BANKNIFTY' ? 52410.5 : 2980.4;
         let strikeStep = 50;
         if (underlier === 'BANKNIFTY' || spot > 3000) strikeStep = 100;
         else if (spot <= 500) strikeStep = 20;
-        
+
         const atmStrike = Math.round(spot / strikeStep) * strikeStep;
         const strikes = [atmStrike - strikeStep, atmStrike, atmStrike + strikeStep];
-        const expiries = getWeeklyExpiriesForUnderlier(underlier === 'NIFTY' ? 'NIFTY 50' : underlier).slice(0, 2).map(exp => {
-          const parts = exp.split('-');
-          return parts.length === 3 ? `${parts[0]}-${parts[1]}-${parts[2].substring(2)}` : exp;
-        });
-        const underlierNameFull = underlier === 'NIFTY' ? 'Nifty 50' : underlier === 'BANKNIFTY' ? 'Bank Nifty' : underlier;
+        const expiries = getWeeklyExpiriesForUnderlier(underlier === 'NIFTY' ? 'NIFTY 50' : underlier)
+          .slice(0, 2)
+          .map((exp) => {
+            const parts = exp.split('-');
+            return parts.length === 3 ? `${parts[0]}-${parts[1]}-${parts[2].substring(2)}` : exp;
+          });
+        const underlierNameFull =
+          underlier === 'NIFTY' ? 'Nifty 50' : underlier === 'BANKNIFTY' ? 'Bank Nifty' : underlier;
 
-        return expiries.flatMap(exp => 
-          strikes.flatMap(strike => {
+        return expiries.flatMap((exp) =>
+          strikes.flatMap((strike) => {
             const distance = strike - spot;
             const callIntrinsic = Math.max(0, spot - strike);
-            const callTimeValue = (spot * 0.006) * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
+            const callTimeValue = spot * 0.006 * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
             const callLtp = Number((callIntrinsic + callTimeValue).toFixed(2));
-            
+
             const putIntrinsic = Math.max(0, strike - spot);
-            const putTimeValue = (spot * 0.0055) * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
+            const putTimeValue = spot * 0.0055 * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
             const putLtp = Number((putIntrinsic + putTimeValue).toFixed(2));
 
             const callDelta = Number((1 / (1 + Math.exp(distance / (strikeStep * 1.5)))).toFixed(2));
@@ -99,17 +114,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
                 ltp: putLtp < 1.0 ? 1.05 : putLtp,
                 change: putDelta * 100,
                 type: 'Option (PE)' as const,
-              }
+              },
             ];
           })
         );
-      })
+      }),
     ];
   }, [isSearchOpen]);
 
   const finalResults = React.useMemo(() => {
     if (!isSearchOpen) return [];
-    const tabFiltered = searchableAssets.filter(asset => {
+    const tabFiltered = searchableAssets.filter((asset) => {
       if (selectedSearchTab === 'Stocks') return asset.type === 'Stock';
       if (selectedSearchTab === 'Futures') return asset.type === 'Future';
       if (selectedSearchTab === 'Options') return asset.type.startsWith('Option');
@@ -117,24 +132,25 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
     });
     return searchQuery.trim() === ''
       ? tabFiltered.slice(0, 12)
-      : tabFiltered.filter(asset =>
-          asset.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          asset.name.toLowerCase().includes(searchQuery.toLowerCase())
+      : tabFiltered.filter(
+          (asset) =>
+            asset.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            asset.name.toLowerCase().includes(searchQuery.toLowerCase())
         );
   }, [isSearchOpen, searchableAssets, selectedSearchTab, searchQuery]);
 
-  const openPositions = React.useMemo(() => (positions || []).filter(p => p.status === 'Open'), [positions]);
+  const openPositions = React.useMemo(() => (positions || []).filter((p) => p.status === 'Open'), [positions]);
 
   const { winRate, winsCount, totalClosedCount, openPositionsPnl, realizedPnl } = React.useMemo(() => {
-    const closedPositions = (positions || []).filter(p => p.status === 'Closed');
-    const wins = closedPositions.filter(p => (p.realizedPnl || 0) > 0).length;
+    const closedPositions = (positions || []).filter((p) => p.status === 'Closed');
+    const wins = closedPositions.filter((p) => (p.realizedPnl || 0) > 0).length;
     const total = closedPositions.length;
     const winRateVal = total > 0 ? Math.round((wins / total) * 100) : 0;
     const closedPnl = closedPositions.reduce((acc, p) => acc + (p.realizedPnl || 0), 0);
 
     const openPnl = openPositions.reduce((acc, p) => {
-      const singlePnl = p.direction === 'Long' ? (p.currentPrice - p.entryPrice) : (p.entryPrice - p.currentPrice);
-      return acc + (singlePnl * p.quantity);
+      const singlePnl = p.direction === 'Long' ? p.currentPrice - p.entryPrice : p.entryPrice - p.currentPrice;
+      return acc + singlePnl * p.quantity;
     }, 0);
 
     return {
@@ -142,389 +158,384 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
       winsCount: wins,
       totalClosedCount: total,
       openPositionsPnl: openPnl,
-      realizedPnl: closedPnl
+      realizedPnl: closedPnl,
     };
   }, [positions, openPositions]);
 
   if (!user) return null;
 
+  const totalAccountValue = user.virtualBalance + openPositionsPnl;
+
   return (
     <div className="space-y-6 w-full">
-      {/* 1. PORTFOLIO SUMMARY HEADER */}
-      <div className="bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl p-5 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 dark:border-white/5 pb-4">
+      {/* 1. PORTFOLIO SUMMARY STRIP */}
+      <Panel padding="md" className="space-y-5">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-gray-400 block">
+            <span className="text-xs font-medium text-[var(--text-secondary)] block">
               Total Account Value
             </span>
             <div className="flex items-baseline gap-3 mt-1 flex-wrap">
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
-                ₹{(user.virtualBalance + openPositionsPnl).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <span className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] font-mono tabular-nums tracking-tight">
+                {formatINR(totalAccountValue)}
               </span>
-              <span className={`text-xs font-mono font-bold ${
-                openPositionsPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-              }`}>
-                {openPositionsPnl >= 0 ? '+' : ''}₹{openPositionsPnl.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Live Trades P&L
+              <span
+                className={`text-xs font-mono font-semibold tabular-nums ${
+                  openPositionsPnl >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                }`}
+              >
+                {formatSignedINR(openPositionsPnl)} live P&amp;L
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => setIsSearchOpen(true)}
-              className="flex-1 sm:flex-none px-4 py-2.5 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 sm:flex-none"
             >
-              <Search className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" />
-              <span>Search Stock / Option</span>
-            </button>
-            <button
-              type="button"
+              <Search className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>Search Instrument</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
               onClick={() => onNavigate('trade')}
-              className="flex-1 sm:flex-none px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer text-center"
+              className="flex-1 sm:flex-none"
             >
-              + Place Trade
-            </button>
+              Place Trade
+            </Button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div>
-            <span className="text-xs text-slate-500 dark:text-gray-400 block">Cash Available</span>
-            <span className="text-sm font-bold text-slate-900 dark:text-white font-mono mt-0.5 block">
-              ₹{user.virtualBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            <span className="text-xs text-[var(--text-secondary)] block">Cash Available</span>
+            <span className="text-sm sm:text-base font-semibold text-[var(--text-primary)] font-mono tabular-nums mt-0.5 block">
+              {formatINR(user.virtualBalance)}
             </span>
           </div>
           <div>
-            <span className="text-xs text-slate-500 dark:text-gray-400 block">Live Trades P&L</span>
-            <span className={`text-sm font-bold font-mono mt-0.5 block ${openPositionsPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-              {openPositionsPnl >= 0 ? '+' : ''}₹{openPositionsPnl.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            <span className="text-xs text-[var(--text-secondary)] block">Live Trades P&amp;L</span>
+            <span
+              className={`text-sm sm:text-base font-semibold font-mono tabular-nums mt-0.5 block ${
+                openPositionsPnl >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+              }`}
+            >
+              {formatSignedINR(openPositionsPnl)}
             </span>
           </div>
           <div>
-            <span className="text-xs text-slate-500 dark:text-gray-400 block">Closed Trades P&L</span>
-            <span className={`text-sm font-bold font-mono mt-0.5 block ${realizedPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-              {realizedPnl >= 0 ? '+' : ''}₹{realizedPnl.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            <span className="text-xs text-[var(--text-secondary)] block">Closed Trades P&amp;L</span>
+            <span
+              className={`text-sm sm:text-base font-semibold font-mono tabular-nums mt-0.5 block ${
+                realizedPnl >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+              }`}
+            >
+              {formatSignedINR(realizedPnl)}
             </span>
           </div>
           <div>
-            <span className="text-xs text-slate-500 dark:text-gray-400 block">Win Rate</span>
-            <span className="text-sm font-bold text-blue-600 dark:text-sky-400 font-mono mt-0.5 block">
-              {winRate}% Won
+            <span className="text-xs text-[var(--text-secondary)] block">Win Rate</span>
+            <span className="text-sm sm:text-base font-semibold text-[var(--brand-primary)] font-mono tabular-nums mt-0.5 block">
+              {winRate}%
             </span>
-            <span className="text-[10px] text-slate-400 dark:text-gray-500 font-mono block">
+            <span className="text-xs text-[var(--text-muted)] font-mono tabular-nums block">
               {winsCount}/{totalClosedCount} winning trades
             </span>
           </div>
         </div>
-      </div>
+      </Panel>
 
-      {/* 2. MARKET INDICES ROW */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase font-mono tracking-wider text-slate-500 dark:text-gray-400">
-            Market Benchmarks
-          </h3>
-          <span className="text-xs text-slate-400 dark:text-gray-500">Tap any index to trade or view charts</span>
-        </div>
+      {/* 2. MARKET BENCHMARKS */}
+      <div className="space-y-3">
+        <SectionHeader
+          title="Market Benchmarks"
+          subtitle="Select any index to inspect live price action or place a trade"
+        />
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {indicesList.map(idxAsset => {
+          {indicesList.map((idxAsset) => {
             const isPositive = idxAsset.change >= 0;
             return (
-              <div
+              <button
                 key={idxAsset.symbol}
+                type="button"
                 onClick={() => {
                   setSelectedAssetBySymbol(idxAsset.symbol);
                   onNavigate('trade');
                 }}
-                className="bg-white dark:bg-[#0c1020] hover:border-blue-500/40 dark:hover:border-sky-500/40 border border-slate-200 dark:border-white/5 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2 shadow-sm"
+                className="bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] border border-[var(--border-subtle)] rounded-xl p-4 transition-colors cursor-pointer flex flex-col justify-between gap-2 text-left shadow-[var(--shadow-surface)]"
               >
-                <div className="flex justify-between items-start gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-900 dark:text-white">
+                <div className="flex justify-between items-center gap-2 w-full">
+                  <span className="text-xs font-mono font-semibold text-[var(--text-secondary)] truncate">
                     {idxAsset.symbol}
                   </span>
-                  <span className={`text-xs font-mono font-bold ${
-                    isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-                  }`}>
-                    {isPositive ? '+' : ''}{idxAsset.change.toFixed(2)}%
+                  <span
+                    className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
+                      isPositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                    }`}
+                  >
+                    {formatPercent(idxAsset.change)}
                   </span>
                 </div>
-                <span className="text-base font-mono font-extrabold text-slate-900 dark:text-white">
-                  ₹{idxAsset.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                <span className="text-base sm:text-lg font-mono font-bold text-[var(--text-primary)] tabular-nums">
+                  {formatINR(idxAsset.ltp)}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
       </div>
 
-      {/* 3. MAIN TWO-COLUMN WORKSPACE: OPEN POSITIONS & QUICK TOOLS */}
+      {/* 3. WORKSPACE: ACTIVE POSITIONS & QUICK TOOLS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Open Positions (2 cols on desktop) */}
-        <div className="lg:col-span-2 bg-white dark:bg-[#0c1020] border border-slate-200 dark:border-white/5 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex justify-between items-center border-b border-slate-100 dark:border-white/5 pb-3">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-blue-600 dark:text-sky-400" />
-              Active Positions ({openPositions.length})
+        {/* Open Positions (2 cols) */}
+        <Panel padding="md" className="lg:col-span-2 space-y-4">
+          <div className="flex justify-between items-center border-b border-[var(--border-subtle)] pb-3 gap-2">
+            <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>Active Positions ({openPositions.length})</span>
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('positions')}
-              className="text-xs text-blue-600 dark:text-sky-400 hover:underline font-semibold cursor-pointer"
+              className="text-xs text-[var(--brand-primary)] hover:underline font-semibold cursor-pointer"
             >
-              View All Orders & History →
+              View All Orders &amp; History
             </button>
           </div>
 
           {openPositions.length === 0 ? (
-            <div className="text-center py-10 space-y-3">
-              <p className="text-xs text-slate-500 dark:text-gray-400">
-                You have no open positions right now.
-              </p>
-              <div className="flex justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('equity')}
-                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition"
-                >
-                  Browse Stocks
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('fno')}
-                  className="px-3.5 py-2 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-800 dark:text-gray-200 rounded-xl text-xs font-semibold transition"
-                >
-                  Trade F&O
-                </button>
-              </div>
-            </div>
+            <EmptyState
+              title="No active positions"
+              description="Explore stocks or derivatives to open your first simulated market position."
+              action={
+                <div className="flex items-center justify-center gap-2">
+                  <Button variant="primary" size="sm" onClick={() => onNavigate('equity')}>
+                    Browse Stocks
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => onNavigate('fno')}>
+                    Trade F&amp;O
+                  </Button>
+                </div>
+              }
+            />
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-white/5">
-              {openPositions.map(pos => {
-                const pnlValue = pos.direction === 'Long'
-                  ? (pos.currentPrice - pos.entryPrice) * pos.quantity
-                  : (pos.entryPrice - pos.currentPrice) * pos.quantity;
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {openPositions.map((pos) => {
+                const pnlValue =
+                  pos.direction === 'Long'
+                    ? (pos.currentPrice - pos.entryPrice) * pos.quantity
+                    : (pos.entryPrice - pos.currentPrice) * pos.quantity;
 
                 return (
-                  <div key={pos.id} className="flex flex-wrap justify-between items-center gap-3 py-3 first:pt-0 last:pb-0">
+                  <div
+                    key={pos.id}
+                    className="flex flex-wrap justify-between items-center gap-3 py-3 first:pt-0 last:pb-0"
+                  >
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-xs sm:text-sm text-slate-900 dark:text-white">{pos.symbol}</span>
-                        <span className={`text-[10px] font-bold ${
-                          pos.direction === 'Long' ? 'text-emerald-500' : 'text-rose-500'
-                        }`}>
+                        <span className="font-mono font-semibold text-sm text-[var(--text-primary)]">
+                          {pos.symbol}
+                        </span>
+                        <span
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-md ${
+                            pos.direction === 'Long'
+                              ? 'bg-[var(--status-bull-bg)] text-[var(--status-bull)]'
+                              : 'bg-[var(--status-bear-bg)] text-[var(--status-bear)]'
+                          }`}
+                        >
                           {pos.direction}
                         </span>
                       </div>
-                      <span className="text-xs text-slate-500 dark:text-gray-400 font-mono">
-                        {pos.quantity} Qty · Avg ₹{pos.entryPrice.toLocaleString('en-IN')} · LTP ₹{pos.currentPrice.toLocaleString('en-IN')}
+                      <span className="text-xs text-[var(--text-secondary)] font-mono tabular-nums block mt-0.5">
+                        {pos.quantity} Qty · Avg {formatINR(pos.entryPrice)} · LTP {formatINR(pos.currentPrice)}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <span className={`text-xs sm:text-sm font-bold font-mono ${
-                        pnlValue >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-                      }`}>
-                        {pnlValue >= 0 ? '+' : ''}₹{pnlValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      <span
+                        className={`text-sm font-semibold font-mono tabular-nums ${
+                          pnlValue >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                        }`}
+                      >
+                        {formatSignedINR(pnlValue)}
                       </span>
-                      <button
-                        type="button"
+                      <Button
+                        variant="danger-subtle"
+                        size="sm"
                         onClick={() => exitPosition(pos.id)}
-                        className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-bold transition"
                       >
                         Exit
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </Panel>
 
-        {/* Quick Navigation Cards (1 col on desktop) */}
+        {/* Quick Tools (1 col) */}
         <div className="space-y-3">
-          <h3 className="text-xs font-bold uppercase font-mono tracking-wider text-slate-500 dark:text-gray-400">
-            Quick Tools
-          </h3>
+          <SectionHeader title="Quick Tools" />
 
-          <button
-            type="button"
-            onClick={() => onNavigate('equity')}
-            className="w-full bg-white dark:bg-[#0c1020] hover:border-sky-500/40 border border-slate-200 dark:border-white/5 rounded-2xl p-4 text-left flex items-center justify-between transition shadow-sm"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-blue-500/10 text-blue-600 dark:text-sky-400">
-                <TrendingUp className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white block">Equity & F&O Markets</span>
-                <span className="text-[11px] text-slate-500 dark:text-gray-400">Live watchlists & option chain</span>
-              </div>
-            </div>
-            <ArrowRight className="w-4 h-4 text-gray-400" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('ai-coach')}
-            className="w-full bg-white dark:bg-[#0c1020] hover:border-sky-500/40 border border-slate-200 dark:border-white/5 rounded-2xl p-4 text-left flex items-center justify-between transition shadow-sm"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-purple-500/10 text-purple-500 dark:text-purple-400">
-                <BrainCircuit className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white block">AI Trading Coach</span>
-                <span className="text-[11px] text-slate-500 dark:text-gray-400">Setup analysis & mindset help</span>
-              </div>
-            </div>
-            <ArrowRight className="w-4 h-4 text-gray-400" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('risk-management')}
-            className="w-full bg-white dark:bg-[#0c1020] hover:border-sky-500/40 border border-slate-200 dark:border-white/5 rounded-2xl p-4 text-left flex items-center justify-between transition shadow-sm"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-500 dark:text-emerald-400">
-                <Shield className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white block">Position Size Calculator</span>
-                <span className="text-[11px] text-slate-500 dark:text-gray-400">Calculate safe trade quantities</span>
-              </div>
-            </div>
-            <ArrowRight className="w-4 h-4 text-gray-400" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('academy')}
-            className="w-full bg-white dark:bg-[#0c1020] hover:border-sky-500/40 border border-slate-200 dark:border-white/5 rounded-2xl p-4 text-left flex items-center justify-between transition shadow-sm"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-500 dark:text-amber-400">
-                <BookOpen className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white block">Trading Academy</span>
-                <span className="text-[11px] text-slate-500 dark:text-gray-400">Interactive courses & quizzes</span>
-              </div>
-            </div>
-            <ArrowRight className="w-4 h-4 text-gray-400" />
-          </button>
+          {[
+            {
+              tab: 'equity',
+              title: 'Equity & F&O Markets',
+              desc: 'Live watchlists & option chain',
+              icon: TrendingUp,
+              accentClass: 'bg-[var(--brand-subtle)] text-[var(--brand-primary)]',
+            },
+            {
+              tab: 'ai-coach',
+              title: 'AI Trading Coach',
+              desc: 'Setup analysis & trading discipline',
+              icon: BrainCircuit,
+              accentClass: 'bg-[var(--bg-elevated)] text-[var(--text-primary)]',
+            },
+            {
+              tab: 'risk-management',
+              title: 'Position Size Calculator',
+              desc: 'Calculate safe trade quantities',
+              icon: Shield,
+              accentClass: 'bg-[var(--status-bull-bg)] text-[var(--status-bull)]',
+            },
+            {
+              tab: 'academy',
+              title: 'Trading Academy',
+              desc: 'Interactive courses & practice labs',
+              icon: BookOpen,
+              accentClass: 'bg-[var(--status-warn-bg)] text-[var(--status-warn)]',
+            },
+          ].map((tool) => {
+            const Icon = tool.icon;
+            return (
+              <button
+                key={tool.tab}
+                type="button"
+                onClick={() => onNavigate(tool.tab)}
+                className="w-full bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] border border-[var(--border-subtle)] rounded-xl p-4 text-left flex items-center justify-between transition-colors shadow-[var(--shadow-surface)] cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`p-2.5 rounded-lg shrink-0 ${tool.accentClass}`}>
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)] block truncate">
+                      {tool.title}
+                    </span>
+                    <span className="text-xs text-[var(--text-secondary)] block truncate">
+                      {tool.desc}
+                    </span>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[var(--text-muted)] shrink-0 ml-2" />
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Universal Search Modal */}
-      <AnimatePresence>
-        {isSearchOpen && (
-          <div className="fixed inset-0 bg-[#060913]/90 z-50 flex items-start justify-center p-4 pt-10 sm:pt-16">
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.96, opacity: 0 }}
-              className="bg-[#11141c] border border-white/10 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
-            >
-              <div className="p-4 border-b border-white/10 space-y-3">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-sm font-bold text-white">Search Instruments</h3>
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      setIsSearchOpen(false);
-                      setSearchQuery('');
-                    }} 
-                    className="p-1.5 bg-white/5 hover:bg-white/10 rounded-xl text-gray-400 hover:text-white"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="relative">
-                  <Search className="h-4 w-4 text-sky-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Search stocks, futures, or options (e.g. RELIANCE, NIFTY CE)..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-[#0a0d16] border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm text-white placeholder-gray-500 focus:outline-none focus:border-sky-500"
-                    autoFocus
-                  />
-                </div>
-
-                <div className="flex gap-1.5">
-                  {(['All', 'Stocks', 'Futures', 'Options'] as const).map(tab => (
-                    <button
-                      key={tab}
-                      type="button"
-                      onClick={() => setSelectedSearchTab(tab)}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                        selectedSearchTab === tab
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-white/5 text-gray-400 hover:text-white'
-                      }`}
-                    >
-                      {tab}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-                {finalResults.length > 0 ? (
-                  finalResults.map(asset => {
-                    const isChangePositive = asset.change >= 0;
-                    return (
-                      <div 
-                        key={asset.symbol} 
-                        className="bg-white/2 border border-white/5 rounded-xl p-3 flex justify-between items-center hover:bg-white/5 transition"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-xs text-white">{asset.symbol}</span>
-                            <span className="text-[10px] text-sky-400 font-mono">{asset.type}</span>
-                          </div>
-                          <span className="text-[11px] text-gray-400 block">{asset.name}</span>
-                        </div>
-
-                        <div className="flex items-center gap-3">
-                          <div className="text-right">
-                            <span className="block text-xs font-bold text-white font-mono">
-                              ₹{asset.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                            </span>
-                            <span className={`text-[10px] font-mono ${isChangePositive ? 'text-emerald-400' : 'text-rose-400'}`}>
-                              {isChangePositive ? '+' : ''}{asset.change.toFixed(2)}%
-                            </span>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedAssetBySymbol(asset.symbol);
-                              setIsSearchOpen(false);
-                              onNavigate('trade');
-                            }}
-                            className="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition"
-                          >
-                            Trade
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="text-center py-10 text-gray-400 text-xs">
-                    No matching instruments found.
-                  </div>
-                )}
-              </div>
-            </motion.div>
+      <Modal
+        isOpen={isSearchOpen}
+        onClose={() => {
+          setIsSearchOpen(false);
+          setSearchQuery('');
+        }}
+        title="Search Instruments"
+        subtitle="Stocks, index futures, and option contracts"
+        maxWidth="max-w-xl"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search stocks, futures, or options (e.g. RELIANCE, NIFTY CE)..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg pl-10 pr-4 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
+              autoFocus
+            />
           </div>
-        )}
-      </AnimatePresence>
+
+          <SegmentedControl
+            value={selectedSearchTab}
+            onChange={setSelectedSearchTab}
+            fullWidth
+            items={[
+              { key: 'All', label: 'All' },
+              { key: 'Stocks', label: 'Stocks' },
+              { key: 'Futures', label: 'Futures' },
+              { key: 'Options', label: 'Options' },
+            ]}
+          />
+
+          <div className="max-h-[48vh] overflow-y-auto divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl">
+            {finalResults.length > 0 ? (
+              finalResults.map((asset) => {
+                const isChangePositive = asset.change >= 0;
+                return (
+                  <div
+                    key={asset.symbol}
+                    className="p-3.5 flex justify-between items-center gap-3 hover:bg-[var(--bg-elevated)] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-xs sm:text-[13px] text-[var(--text-primary)] truncate">
+                          {asset.symbol}
+                        </span>
+                        <span className="text-xs text-[var(--brand-primary)] font-mono shrink-0">
+                          {asset.type}
+                        </span>
+                      </div>
+                      <span className="text-xs text-[var(--text-secondary)] block truncate">
+                        {asset.name}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="text-right">
+                        <span className="block text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] font-mono tabular-nums">
+                          {formatINR(asset.ltp)}
+                        </span>
+                        <span
+                          className={`text-xs font-mono tabular-nums ${
+                            isChangePositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                          }`}
+                        >
+                          {formatPercent(asset.change)}
+                        </span>
+                      </div>
+
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedAssetBySymbol(asset.symbol);
+                          setIsSearchOpen(false);
+                          onNavigate('trade');
+                        }}
+                      >
+                        Trade
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="text-center py-10 text-[var(--text-secondary)] text-xs">
+                No matching instruments found.
+              </div>
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 });

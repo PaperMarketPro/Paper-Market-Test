@@ -3,15 +3,23 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, startTransition } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState } from 'react';
 import { useMainApp, useMarketData } from '../store';
 import { Instrument } from '../types';
-import { Search, Plus, Trash2, TrendingUp, TrendingDown, Eye, ChevronRight, X, Layers, Percent, Activity, ShieldCheck } from 'lucide-react';
+import { Search, Plus, Trash2, X, Percent, Activity, ShieldCheck } from 'lucide-react';
 import { AreaChart, Area, Tooltip, ResponsiveContainer, YAxis } from 'recharts';
 import { StockChart } from './StockChart';
 import { getWeeklyExpiriesForUnderlier } from '../derivativesUtils';
 import { SebiRiskModal } from './SebiRiskModal';
+import { formatINR, formatNumberIN, formatVolumeIN, formatPercent } from '../utils/currency';
+import {
+  Button,
+  Panel,
+  SegmentedControl,
+  UnderlineTabs,
+  Modal,
+  EmptyState,
+} from './ui';
 
 const getDynamicOptionChain = (indexSymbol: string, spot: number) => {
   let strikeStep = 50;
@@ -30,8 +38,7 @@ const getDynamicOptionChain = (indexSymbol: string, spot: number) => {
   } else {
     strikeStep = 5;
   }
-  
-  // Round spot to nearest strikeStep
+
   const atmStrike = Math.round(spot / strikeStep) * strikeStep;
   const strikes = [
     atmStrike - strikeStep * 5,
@@ -49,13 +56,13 @@ const getDynamicOptionChain = (indexSymbol: string, spot: number) => {
 
   return strikes.map((strike, idx) => {
     const distance = strike - spot;
-    
+
     const callIntrinsic = Math.max(0, spot - strike);
-    const callTimeValue = (spot * 0.006) * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
+    const callTimeValue = spot * 0.006 * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
     const callLtp = Number((callIntrinsic + callTimeValue).toFixed(2));
-    
+
     const putIntrinsic = Math.max(0, strike - spot);
-    const putTimeValue = (spot * 0.0055) * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
+    const putTimeValue = spot * 0.0055 * Math.exp(-Math.pow(distance / (strikeStep * 2.5), 2));
     const putLtp = Number((putIntrinsic + putTimeValue).toFixed(2));
 
     const callDelta = Number((1 / (1 + Math.exp(distance / (strikeStep * 1.5)))).toFixed(2));
@@ -64,7 +71,7 @@ const getDynamicOptionChain = (indexSymbol: string, spot: number) => {
     const baseOi = 50000;
     const baseVol = 1000000;
     const factor = Math.exp(-Math.pow(distance / (strikeStep * 2), 2));
-    
+
     return {
       strike,
       calls: {
@@ -73,7 +80,7 @@ const getDynamicOptionChain = (indexSymbol: string, spot: number) => {
         volume: Math.round(baseVol * factor * (1 + (idx % 5) * 0.15)),
         iv: Number((12.0 + Math.abs(distance) / 200).toFixed(1)),
         delta: callDelta,
-        theta: Number((-8.0 - (idx % 3) * 0.5).toFixed(1))
+        theta: Number((-8.0 - (idx % 3) * 0.5).toFixed(1)),
       },
       puts: {
         ltp: putLtp < 1.0 ? 1.05 : putLtp,
@@ -81,8 +88,8 @@ const getDynamicOptionChain = (indexSymbol: string, spot: number) => {
         volume: Math.round(baseVol * 1.1 * factor * (1 + (idx % 7) * 0.1)),
         iv: Number((12.5 + Math.abs(distance) / 200).toFixed(1)),
         delta: putDelta,
-        theta: Number((-6.0 - (idx % 3) * 0.5).toFixed(1))
-      }
+        theta: Number((-6.0 - (idx % 3) * 0.5).toFixed(1)),
+      },
     };
   });
 };
@@ -94,49 +101,40 @@ interface MarketsProps {
 
 export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode }) => {
   const { sebiFnoAccepted, confirmSebiRiskDisclosure } = useMainApp();
-  const { instruments, futures, optionChain, setSelectedAssetBySymbol, upstoxStatus } = useMarketData();
-  const [activeTab, setActiveTab] = useState<'watchlist' | 'options' | 'indices'>(
+  const { instruments, futures, setSelectedAssetBySymbol } = useMarketData();
+  const [activeTab, setActiveTab] = useState<'watchlist' | 'options'>(
     mode === 'fno' ? 'options' : 'watchlist'
   );
   const [fnoSection, setFnoSection] = useState<'futures' | 'options'>('futures');
   const [selectedList, setSelectedList] = useState<'All' | 'My Watchlist'>('All');
-  
-  // Custom watchlist list with persistent localStorage caching
+
   const [myWatchlist, setMyWatchlist] = useState<string[]>(() => {
     const saved = localStorage.getItem('upstox_custom_watchlist');
     if (saved) {
       try {
         return JSON.parse(saved);
-      } catch (e) {
-        // ignore and fallback to default
+      } catch {
+        // fallback to default
       }
     }
     return ['RELIANCE', 'TCS', 'HDFCBANK'];
   });
 
-  // Save changes to localStorage whenever myWatchlist changes
   React.useEffect(() => {
     localStorage.setItem('upstox_custom_watchlist', JSON.stringify(myWatchlist));
   }, [myWatchlist]);
-  
-  // Search & add state
+
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showSebiModal, setShowSebiModal] = useState(false);
-  const [hoveredRow, setHoveredRow] = useState<string | null>(null);
 
-  // Segment-specific inline searches
   const [equitySearchQuery, setEquitySearchQuery] = useState('');
   const [fnoFuturesSearchQuery, setFnoFuturesSearchQuery] = useState('');
   const [fnoOptionsSearchQuery, setFnoOptionsSearchQuery] = useState('');
 
-  // Selected Option underlier index
   const [selectedOptionIndex, setSelectedOptionIndex] = useState('NIFTY 50');
-
-  // Asset detail state
   const [expandedAsset, setExpandedAsset] = useState<Instrument | null>(null);
 
-  // Expiries scroll chips
   const formatExpiryForSymbol = (expiryStr: string) => {
     const parts = expiryStr.split('-');
     if (parts.length === 3) {
@@ -156,58 +154,59 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
     if (expiries.length > 0 && !expiries.includes(selectedExpiry)) {
       setSelectedExpiry(expiries[0]);
     }
-  }, [expiryKey, selectedExpiry]);
+  }, [expiryKey, selectedExpiry, expiries]);
 
-  // Option Greeks toggle
   const [showGreeks, setShowGreeks] = useState(false);
-
-  // Option Chain approved setup (OK button clicked)
   const [optionChainApproved, setOptionChainApproved] = useState(true);
 
-  // Sync activeTab when mode changes
   React.useEffect(() => {
     if (mode === 'fno') {
-      setActiveTab(prev => prev === 'options' ? prev : 'options');
+      setActiveTab('options');
     } else if (mode === 'equity') {
-      setActiveTab(prev => prev === 'watchlist' ? prev : 'watchlist');
+      setActiveTab('watchlist');
     }
   }, [mode]);
 
-  const indicesList = React.useMemo(() => ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'SENSEX', 'MIDCPNIFTY'], []);
+  const indicesList = React.useMemo(
+    () => ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'SENSEX', 'MIDCPNIFTY'],
+    []
+  );
 
   const selectedIndexInstrument = React.useMemo(() => {
-    return instruments.find(i => i.symbol === selectedOptionIndex) || instruments[0];
+    return instruments.find((i) => i.symbol === selectedOptionIndex) || instruments[0];
   }, [instruments, selectedOptionIndex]);
 
-  const spotPrice = selectedIndexInstrument ? selectedIndexInstrument.ltp : 25920.00;
+  const spotPrice = selectedIndexInstrument ? selectedIndexInstrument.ltp : 25920.0;
 
   const currentOptionChain = React.useMemo(() => {
-    // Round spot price to nearest 5 points to prevent unnecessary recalculation on micro-tick churn
     const roundedSpot = Math.round(spotPrice / 5) * 5;
     return getDynamicOptionChain(selectedOptionIndex, roundedSpot);
   }, [selectedOptionIndex, spotPrice]);
 
   const filteredOptionsUnderliers = React.useMemo(() => {
-    return instruments.filter(inst => {
+    return instruments.filter((inst) => {
       if (!fnoOptionsSearchQuery) return true;
-      return inst.symbol.toLowerCase().includes(fnoOptionsSearchQuery.toLowerCase()) ||
-             inst.name.toLowerCase().includes(fnoOptionsSearchQuery.toLowerCase());
+      return (
+        inst.symbol.toLowerCase().includes(fnoOptionsSearchQuery.toLowerCase()) ||
+        inst.name.toLowerCase().includes(fnoOptionsSearchQuery.toLowerCase())
+      );
     });
   }, [instruments, fnoOptionsSearchQuery]);
 
   const filteredInstruments = React.useMemo(() => {
-    return instruments.filter(inst => {
+    return instruments.filter((inst) => {
       if (mode === 'equity' && indicesList.includes(inst.symbol)) {
-        // If the user explicitly added this index to their watchlist, allow it to be shown in "My Watchlist" view
         if (selectedList === 'My Watchlist' && myWatchlist.includes(inst.symbol)) {
-          // Keep it
+          // keep user-added index
         } else {
           return false;
         }
       }
-      const matchesWatchlist = selectedList === 'My Watchlist' ? myWatchlist.includes(inst.symbol) : true;
-      const matchesSearch = inst.symbol.toLowerCase().includes(equitySearchQuery.toLowerCase()) ||
-                            inst.name.toLowerCase().includes(equitySearchQuery.toLowerCase());
+      const matchesWatchlist =
+        selectedList === 'My Watchlist' ? myWatchlist.includes(inst.symbol) : true;
+      const matchesSearch =
+        inst.symbol.toLowerCase().includes(equitySearchQuery.toLowerCase()) ||
+        inst.name.toLowerCase().includes(equitySearchQuery.toLowerCase());
       return matchesWatchlist && matchesSearch;
     });
   }, [instruments, mode, selectedList, myWatchlist, equitySearchQuery, indicesList]);
@@ -218,133 +217,124 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
   }, [equitySearchQuery, selectedList]);
 
   const searchResults = React.useMemo(() => {
-    return instruments.filter(inst =>
-      inst.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      inst.name.toLowerCase().includes(searchQuery.toLowerCase())
+    return instruments.filter(
+      (inst) =>
+        inst.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        inst.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
   }, [instruments, searchQuery]);
 
-  const addToWatchlist = React.useCallback((symbol: string) => {
-    if (!myWatchlist.includes(symbol)) {
-      setMyWatchlist(prev => [...prev, symbol]);
-    }
-    setShowSearchModal(false);
-    setSearchQuery('');
-  }, [myWatchlist]);
+  const addToWatchlist = React.useCallback(
+    (symbol: string) => {
+      if (!myWatchlist.includes(symbol)) {
+        setMyWatchlist((prev) => [...prev, symbol]);
+      }
+      setShowSearchModal(false);
+      setSearchQuery('');
+    },
+    [myWatchlist]
+  );
 
   const removeFromWatchlist = React.useCallback((symbol: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setMyWatchlist(prev => prev.filter(s => s !== symbol));
+    setMyWatchlist((prev) => prev.filter((s) => s !== symbol));
   }, []);
 
   const handleAssetTap = React.useCallback((inst: Instrument) => {
-    setExpandedAsset(prev => prev?.symbol === inst.symbol ? null : inst);
+    setExpandedAsset((prev) => (prev?.symbol === inst.symbol ? null : inst));
   }, []);
 
-  const handleQuickTrade = React.useCallback((symbol: string) => {
-    setSelectedAssetBySymbol(symbol);
-    onNavigate('trade');
-  }, [setSelectedAssetBySymbol, onNavigate]);
+  const handleQuickTrade = React.useCallback(
+    (symbol: string) => {
+      setSelectedAssetBySymbol(symbol);
+      onNavigate('trade');
+    },
+    [setSelectedAssetBySymbol, onNavigate]
+  );
+
+  const filteredFutures = React.useMemo(() => {
+    return futures.filter(
+      (inst) =>
+        inst.symbol.toLowerCase().includes(fnoFuturesSearchQuery.toLowerCase()) ||
+        inst.name.toLowerCase().includes(fnoFuturesSearchQuery.toLowerCase())
+    );
+  }, [futures, fnoFuturesSearchQuery]);
 
   return (
-    <div className="space-y-6 pb-24">
-      {/* Header Tabs or Mode Title */}
+    <div className="space-y-6 pb-20 w-full">
+      {/* Header Tabs or Segment Header */}
       {!mode ? (
-        <div className="flex border-b border-white/5 gap-4">
-          {[
+        <UnderlineTabs
+          value={activeTab}
+          onChange={(tab) => {
+            if (tab === 'options' && !sebiFnoAccepted) {
+              setShowSebiModal(true);
+            } else {
+              setActiveTab(tab);
+            }
+          }}
+          items={[
             { key: 'watchlist', label: 'Watchlists' },
-            { key: 'options', label: 'Future & Option' },
-          ].map(tab => (
-            <button
-              key={tab.key}
-              onClick={() => {
-                if (tab.key === 'options' && !sebiFnoAccepted) {
-                  setShowSebiModal(true);
-                } else {
-                  setActiveTab(tab.key as any);
-                }
-              }}
-              className={`pb-3 text-sm font-semibold transition relative ${
-                activeTab === tab.key ? 'text-white' : 'text-gray-500 hover:text-gray-300'
-              }`}
-            >
-              {tab.label}
-              {activeTab === tab.key && (
-                <motion.div
-                  layoutId="marketTabUnderline"
-                  className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 dark:bg-sky-500"
-                />
-              )}
-            </button>
-          ))}
-        </div>
+            { key: 'options', label: 'Futures & Options' },
+          ]}
+        />
       ) : (
-        <div className="bg-[#0b0e14]/50 border border-white/5 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <Panel padding="sm" className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <span className="text-[10px] font-mono text-blue-600 dark:text-sky-400 uppercase tracking-widest block font-bold">
-              {mode === 'equity' ? 'EQUITY TRADING' : 'F&O DERIVATIVES'}
+            <span className="text-xs font-medium text-[var(--brand-primary)] block">
+              {mode === 'equity' ? 'Equity Segment' : 'F&O Derivatives Segment'}
             </span>
-            <h2 className="text-lg font-bold text-white tracking-tight">
-              {mode === 'equity' ? 'Stock Watchlist' : 'F&O Derivatives Segment'}
+            <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
+              {mode === 'equity' ? 'Stock Watchlist' : 'Futures & Option Chain'}
             </h2>
           </div>
-          <div className="flex items-center gap-2">
-            {(mode === 'fno' || activeTab === 'options') && (
-              <button
-                type="button"
-                onClick={() => setShowSebiModal(true)}
-                className="flex items-center gap-1.5 text-[10px] font-semibold px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500 hover:bg-amber-500/20 transition cursor-pointer"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>SEBI Risk Disclosure</span>
-              </button>
-            )}
-          </div>
-        </div>
+          {(mode === 'fno' || activeTab === 'options') && (
+            <button
+              type="button"
+              onClick={() => setShowSebiModal(true)}
+              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--status-warn-bg)] border border-[var(--border-subtle)] text-[var(--status-warn)] hover:opacity-90 transition cursor-pointer self-start sm:self-auto"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>SEBI Risk Disclosure</span>
+            </button>
+          )}
+        </Panel>
       )}
 
       {activeTab === 'watchlist' && (
         <div className="space-y-4">
-          {/* Sub Navigation lists */}
-          <div className="flex justify-between items-center bg-white/2 border border-white/5 p-2 rounded-xl">
-            <div className="flex gap-2">
-              {(['All', 'My Watchlist'] as const).map(list => (
-                <button
-                  key={list}
-                  onClick={() => setSelectedList(list)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    selectedList === list ? 'bg-white/5 text-white' : 'text-gray-400 hover:text-white'
-                  }`}
-                >
-                  {list}
-                </button>
-              ))}
-            </div>
+          {/* Sub Navigation */}
+          <div className="flex flex-wrap justify-between items-center gap-3">
+            <SegmentedControl
+              value={selectedList}
+              onChange={setSelectedList}
+              items={[
+                { key: 'All', label: 'All Stocks' },
+                { key: 'My Watchlist', label: 'My Watchlist' },
+              ]}
+            />
 
-            <button
-              onClick={() => setShowSearchModal(true)}
-              className="p-1.5 bg-sky-500/10 text-sky-400 rounded-lg hover:bg-sky-500/20 transition flex items-center gap-1 text-xs font-medium"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Stock
-            </button>
+            <Button variant="secondary" size="sm" onClick={() => setShowSearchModal(true)}>
+              <Plus className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>Add Stock</span>
+            </Button>
           </div>
 
-          {/* Equity-Specific Search Bar */}
-          <div className="relative font-sans">
-            <span className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
-              <Search className="h-4 w-4 text-sky-400/60" />
-            </span>
+          {/* Equity Search Bar */}
+          <div className="relative">
+            <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Filter equity stocks (e.g. RELIANCE, TCS, INFY)..."
               value={equitySearchQuery ?? ''}
               onChange={(e) => setEquitySearchQuery(e.target.value)}
-              className="w-full bg-[#0a0d16] border border-white/5 focus:border-sky-500/20 rounded-xl pl-9 pr-10 py-2.5 text-xs text-gray-300 placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-sky-500/25 transition duration-200"
+              className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] focus:border-[var(--brand-primary)] rounded-lg pl-10 pr-16 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors"
             />
             {equitySearchQuery && (
               <button
+                type="button"
                 onClick={() => setEquitySearchQuery('')}
-                className="absolute inset-y-0 right-3 flex items-center text-gray-500 hover:text-white text-[10px] font-mono"
+                className="absolute inset-y-0 right-3.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium cursor-pointer"
               >
                 Clear
               </button>
@@ -353,29 +343,35 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
 
           {/* Instruments List */}
           <div className="space-y-2">
-            {filteredInstruments.slice(0, visibleCount).map(inst => {
+            {filteredInstruments.slice(0, visibleCount).map((inst) => {
               const isChangePositive = inst.change >= 0;
               const isMyItem = myWatchlist.includes(inst.symbol);
+              const isExpanded = expandedAsset?.symbol === inst.symbol;
 
               return (
-                <div key={inst.symbol} className="bg-white/2 border border-white/5 rounded-xl hover:bg-white/4 transition overflow-hidden">
+                <Panel key={inst.symbol} padding="none" className="overflow-hidden">
                   <div
                     onClick={() => handleAssetTap(inst)}
-                    className="p-4 flex justify-between items-center cursor-pointer"
+                    className="p-4 flex justify-between items-center gap-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
                   >
-                    {/* Ticker Name details */}
-                    <div className="space-y-1">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-sm text-white">{inst.symbol}</span>
+                        <span className="font-mono font-semibold text-sm text-[var(--text-primary)]">
+                          {inst.symbol}
+                        </span>
                         {selectedList === 'All' && isMyItem && (
-                          <span className="bg-sky-500/10 text-[9px] text-sky-400 px-1 rounded">My List</span>
+                          <span className="bg-[var(--brand-subtle)] text-xs text-[var(--brand-primary)] font-medium px-2 py-0.5 rounded-md">
+                            Watchlist
+                          </span>
                         )}
                       </div>
-                      <span className="text-xs text-gray-400 block max-w-[120px] truncate md:max-w-xs">{inst.name}</span>
+                      <span className="text-xs text-[var(--text-secondary)] block truncate max-w-[160px] sm:max-w-xs">
+                        {inst.name}
+                      </span>
                     </div>
 
-                    {/* Inline SVG Sparkline graph */}
-                    <div className="w-20 h-8 hidden sm:block">
+                    {/* Sparkline */}
+                    <div className="w-24 h-8 hidden sm:block shrink-0">
                       <svg className="w-full h-full" viewBox="0 0 80 32">
                         <path
                           d={(() => {
@@ -389,110 +385,118 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                             }
                             const range = maxV - minV || 1;
                             const n = pts.length - 1 || 1;
-                            return pts.map((val, idx) => {
-                              const x = (idx / n) * 80;
-                              const y = 30 - ((val - minV) / range) * 28;
-                              return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-                            }).join(' ');
+                            return pts
+                              .map((val, idx) => {
+                                const x = (idx / n) * 80;
+                                const y = 30 - ((val - minV) / range) * 28;
+                                return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                              })
+                              .join(' ');
                           })()}
                           fill="none"
-                          stroke={isChangePositive ? '#10b981' : '#ef4444'}
-                          strokeWidth="1.5"
+                          stroke={isChangePositive ? 'var(--status-bull)' : 'var(--status-bear)'}
+                          strokeWidth="1.75"
                           strokeLinecap="round"
                         />
                       </svg>
                     </div>
 
                     {/* Price and Change */}
-                    <div className="text-right space-y-1">
-                      <span className="block text-sm font-bold text-white tabular-numbers">
-                        ₹{inst.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    <div className="text-right space-y-0.5 shrink-0">
+                      <span className="block text-sm font-bold text-[var(--text-primary)] font-mono tabular-nums">
+                        {formatINR(inst.ltp)}
                       </span>
-                      <span className={`text-xs font-mono font-medium block tabular-numbers ${
-                        isChangePositive ? 'text-bull' : 'text-bear'
-                      }`}>
-                        {isChangePositive ? '+' : ''}{inst.change.toFixed(2)}%
+                      <span
+                        className={`text-xs font-mono font-semibold block tabular-nums ${
+                          isChangePositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                        }`}
+                      >
+                        {formatPercent(inst.change)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Expanded Detail Panel */}
-                  <AnimatePresence>
-                    {expandedAsset?.symbol === inst.symbol && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        className="bg-white/1 border-t border-white/5 p-4 space-y-4"
-                      >
-                        {/* Real-time Ticker Chart */}
-                        <StockChart asset={inst} height={210} showControls={true} />
+                  {isExpanded && (
+                    <div className="bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] p-4 space-y-4">
+                      <StockChart asset={inst} height={220} showControls={true} />
 
-                        {/* Summary Metrics */}
-                        <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                          <div className="bg-white/3 p-2 rounded">
-                            <span className="text-[10px] text-gray-500 block">High</span>
-                            <span className="font-mono font-semibold text-white tabular-numbers">₹{inst.high.toFixed(1)}</span>
-                          </div>
-                          <div className="bg-white/3 p-2 rounded">
-                            <span className="text-[10px] text-gray-500 block">Low</span>
-                            <span className="font-mono font-semibold text-white tabular-numbers">₹{inst.low.toFixed(1)}</span>
-                          </div>
-                          <div className="bg-white/3 p-2 rounded">
-                            <span className="text-[10px] text-gray-500 block">Volume</span>
-                            <span className="font-mono font-semibold text-white tabular-numbers">{(inst.volume / 1000000).toFixed(1)}M</span>
-                          </div>
+                      <div className="grid grid-cols-3 gap-3 text-center text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+                        <div>
+                          <span className="text-xs text-[var(--text-secondary)] block">High</span>
+                          <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                            {formatINR(inst.high)}
+                          </span>
                         </div>
+                        <div>
+                          <span className="text-xs text-[var(--text-secondary)] block">Low</span>
+                          <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                            {formatINR(inst.low)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-xs text-[var(--text-secondary)] block">Volume</span>
+                          <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                            {formatVolumeIN(inst.volume)}
+                          </span>
+                        </div>
+                      </div>
 
-                        {/* Interactive CTAs */}
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleQuickTrade(inst.symbol)}
-                            className="flex-1 bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl text-xs transition text-center cursor-pointer"
+                      <div className="flex gap-2">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => handleQuickTrade(inst.symbol)}
+                          className="flex-1"
+                        >
+                          Execute Trade
+                        </Button>
+
+                        {isMyItem ? (
+                          <Button
+                            variant="danger-subtle"
+                            size="sm"
+                            onClick={(e) => removeFromWatchlist(inst.symbol, e)}
+                            title="Remove from Watchlist"
                           >
-                            Execute Trade
-                          </button>
-                          
-                          {isMyItem ? (
-                            <button
-                              onClick={(e) => removeFromWatchlist(inst.symbol, e)}
-                              className="px-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition flex items-center justify-center cursor-pointer"
-                              title="Remove from Watchlist"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => addToWatchlist(inst.symbol)}
-                              className="px-3 bg-white/5 hover:bg-white/10 text-blue-600 dark:text-sky-400 rounded-xl transition flex items-center justify-center text-xs font-bold gap-1 cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" /> Watch
-                            </button>
-                          )}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => addToWatchlist(inst.symbol)}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Watch</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Panel>
               );
             })}
 
             {filteredInstruments.length > visibleCount && (
               <div className="flex justify-center pt-2 pb-4">
-                <button
-                  onClick={() => setVisibleCount(prev => prev + 20)}
-                  className="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/5 hover:border-white/10 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setVisibleCount((prev) => prev + 20)}
                 >
-                  <Activity className="w-3.5 h-3.5 text-sky-400 animate-pulse" /> Load More Stocks ({filteredInstruments.length - visibleCount} remaining)
-                </button>
+                  <Activity className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                  <span>
+                    Load More Stocks ({filteredInstruments.length - visibleCount} remaining)
+                  </span>
+                </Button>
               </div>
             )}
 
             {filteredInstruments.length === 0 && (
-              <div className="text-center py-12 text-gray-500 text-xs font-sans space-y-2 bg-[#0a0d16]/30 border border-white/5 rounded-2xl">
-                <p className="font-semibold text-gray-400">No equity stocks match your search</p>
-                <p className="text-[10px] text-gray-600">Try searching for a different ticker symbol or company name</p>
-              </div>
+              <EmptyState
+                title="No equity stocks match your search"
+                description="Try searching for a different ticker symbol or company name."
+              />
             )}
           </div>
         </div>
@@ -500,57 +504,39 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
 
       {activeTab === 'options' && (
         <div className="space-y-4">
-          {/* F&O SECTION SELECTOR PILLS */}
-          <div className="flex bg-[#0b0e14]/50 border border-white/5 p-1 rounded-xl">
-            <button
-              onClick={() => setFnoSection('futures')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition ${
-                fnoSection === 'futures'
-                  ? 'bg-blue-600 dark:bg-sky-500 text-white shadow'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              Future
-            </button>
-            <button
-              onClick={() => setFnoSection('options')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition ${
-                fnoSection === 'options'
-                  ? 'bg-blue-600 dark:bg-sky-500 text-white shadow'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              Option
-            </button>
-          </div>
+          <SegmentedControl
+            value={fnoSection}
+            onChange={setFnoSection}
+            fullWidth
+            items={[
+              { key: 'futures', label: 'Futures' },
+              { key: 'options', label: 'Option Chain' },
+            ]}
+          />
 
-          {/* SEPARATE SEARCH BARS FOR BOTH FUTURES AND OPTIONS */}
           {fnoSection === 'futures' ? (
-            <div className="relative font-sans">
-              <span className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
-                <Search className="h-4 w-4 text-amber-500/60" />
-              </span>
+            <div className="relative">
+              <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Filter futures contracts (e.g. NIFTY, BANKNIFTY, RELIANCE, FUT)..."
                 value={fnoFuturesSearchQuery ?? ''}
                 onChange={(e) => setFnoFuturesSearchQuery(e.target.value)}
-                className="w-full bg-[#0a0d16] border border-white/5 focus:border-amber-500/20 rounded-xl pl-9 pr-10 py-2.5 text-xs text-gray-300 placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-amber-500/25 transition duration-200"
+                className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] focus:border-[var(--brand-primary)] rounded-lg pl-10 pr-16 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors"
               />
               {fnoFuturesSearchQuery && (
                 <button
+                  type="button"
                   onClick={() => setFnoFuturesSearchQuery('')}
-                  className="absolute inset-y-0 right-3.5 flex items-center text-gray-500 hover:text-white text-[10px] font-mono"
+                  className="absolute inset-y-0 right-3.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium cursor-pointer"
                 >
                   Clear
                 </button>
               )}
             </div>
           ) : optionChainApproved ? (
-            <div className="relative font-sans">
-              <span className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
-                <Search className="h-4 w-4 text-sky-500/60" />
-              </span>
+            <div className="relative">
+              <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search options (e.g. NIFTY 24300, TCS CE, PE, strike price)..."
@@ -558,8 +544,7 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                 onChange={(e) => {
                   const val = e.target.value;
                   setFnoOptionsSearchQuery(val);
-                  
-                  // Smart underlier detector: Automatically switch active underlier if mentioned!
+
                   const lowerVal = val.toLowerCase();
                   const allUnderliers = [
                     { key: 'NIFTY 50', terms: ['nifty 50', 'nifty', 'nifty50', 'nf'] },
@@ -573,22 +558,23 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                     { key: 'HDFCBANK', terms: ['hdfcbank', 'hdfc'] },
                     { key: 'ICICIBANK', terms: ['icici'] },
                     { key: 'SBIN', terms: ['sbin', 'sbi'] },
-                    { key: 'TATAMOTORS', terms: ['tatamotors', 'tata'] }
+                    { key: 'TATAMOTORS', terms: ['tatamotors', 'tata'] },
                   ];
 
-                  const matched = allUnderliers.find(u => 
-                    u.terms.some(term => lowerVal.includes(term))
+                  const matched = allUnderliers.find((u) =>
+                    u.terms.some((term) => lowerVal.includes(term))
                   );
                   if (matched && matched.key !== selectedOptionIndex) {
                     setSelectedOptionIndex(matched.key);
                   }
                 }}
-                className="w-full bg-[#0a0d16] border border-white/5 focus:border-sky-500/20 rounded-xl pl-9 pr-10 py-2.5 text-xs text-gray-300 placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-sky-500/25 transition duration-200"
+                className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] focus:border-[var(--brand-primary)] rounded-lg pl-10 pr-16 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors"
               />
               {fnoOptionsSearchQuery && (
                 <button
+                  type="button"
                   onClick={() => setFnoOptionsSearchQuery('')}
-                  className="absolute inset-y-0 right-3.5 flex items-center text-gray-500 hover:text-white text-[10px] font-mono border-0 bg-transparent cursor-pointer"
+                  className="absolute inset-y-0 right-3.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium cursor-pointer"
                 >
                   Clear
                 </button>
@@ -598,39 +584,47 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
 
           {fnoSection === 'futures' ? (
             <div className="space-y-4">
-              <div className="text-[11px] text-gray-400 bg-sky-500/5 border border-sky-500/10 px-3.5 py-2.5 rounded-xl leading-relaxed">
-                📈 **Futures contracts** allow you to trade entire indices or stock baskets with leverage using pre-defined Lot Sizes. Margin is calculated dynamically at order entry.
+              <div className="text-xs text-[var(--text-secondary)] bg-[var(--brand-subtle)] border border-[var(--border-subtle)] px-4 py-3 rounded-lg leading-relaxed">
+                <strong>Futures contracts</strong> allow you to trade indices or stock baskets with leverage using standardized lot sizes. Margin requirements are calculated dynamically at order entry.
               </div>
 
-              {/* Futures List */}
               <div className="space-y-2">
-                {futures.filter(inst =>
-                  inst.symbol.toLowerCase().includes(fnoFuturesSearchQuery.toLowerCase()) ||
-                  inst.name.toLowerCase().includes(fnoFuturesSearchQuery.toLowerCase())
-                ).map(inst => {
+                {filteredFutures.map((inst) => {
                   const isChangePositive = inst.change >= 0;
-                  const lotSize = inst.symbol.includes('NIFTY') 
-                    ? (inst.symbol.includes('BANKNIFTY') ? 15 : 25) 
-                    : inst.symbol.includes('RELIANCE') ? 250 
-                    : inst.symbol.includes('TCS') ? 175 
-                    : inst.symbol.includes('INFY') ? 400 : 1500;
+                  const lotSize = inst.symbol.includes('NIFTY')
+                    ? inst.symbol.includes('BANKNIFTY')
+                      ? 15
+                      : 25
+                    : inst.symbol.includes('RELIANCE')
+                    ? 250
+                    : inst.symbol.includes('TCS')
+                    ? 175
+                    : inst.symbol.includes('INFY')
+                    ? 400
+                    : 1500;
+                  const isExpanded = expandedAsset?.symbol === inst.symbol;
 
                   return (
-                    <div key={inst.symbol} className="bg-white/2 border border-white/5 rounded-xl hover:bg-white/4 transition overflow-hidden">
+                    <Panel key={inst.symbol} padding="none" className="overflow-hidden">
                       <div
                         onClick={() => handleAssetTap(inst)}
-                        className="p-4 flex justify-between items-center cursor-pointer"
+                        className="p-4 flex justify-between items-center gap-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
                       >
-                        <div className="space-y-1">
+                        <div className="space-y-0.5 min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-sm text-white">{inst.symbol}</span>
-                            <span className="bg-white/5 border border-white/5 text-[9px] text-gray-400 px-1.5 py-0.5 rounded font-mono">Lot: {lotSize}</span>
+                            <span className="font-mono font-semibold text-sm text-[var(--text-primary)]">
+                              {inst.symbol}
+                            </span>
+                            <span className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] px-2 py-0.5 rounded-md font-mono">
+                              Lot: {lotSize}
+                            </span>
                           </div>
-                          <span className="text-xs text-gray-400 block">{inst.name}</span>
+                          <span className="text-xs text-[var(--text-secondary)] block truncate">
+                            {inst.name}
+                          </span>
                         </div>
 
-                        {/* Sparkline Graph */}
-                        <div className="w-20 h-8 hidden sm:block">
+                        <div className="w-24 h-8 hidden sm:block shrink-0">
                           <svg className="w-full h-full" viewBox="0 0 80 32">
                             <path
                               d={(() => {
@@ -644,131 +638,160 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                                 }
                                 const range = maxV - minV || 1;
                                 const n = pts.length - 1 || 1;
-                                return pts.map((val, idx) => {
-                                  const x = (idx / n) * 80;
-                                  const y = 30 - ((val - minV) / range) * 28;
-                                  return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-                                }).join(' ');
+                                return pts
+                                  .map((val, idx) => {
+                                    const x = (idx / n) * 80;
+                                    const y = 30 - ((val - minV) / range) * 28;
+                                    return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                                  })
+                                  .join(' ');
                               })()}
                               fill="none"
-                              stroke={isChangePositive ? '#10b981' : '#ef4444'}
-                              strokeWidth="1.5"
+                              stroke={isChangePositive ? 'var(--status-bull)' : 'var(--status-bear)'}
+                              strokeWidth="1.75"
                               strokeLinecap="round"
                             />
                           </svg>
                         </div>
 
-                        {/* Price & Change */}
-                        <div className="text-right space-y-1">
-                          <span className="block text-sm font-bold text-white tabular-numbers">
-                            ₹{inst.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        <div className="text-right space-y-0.5 shrink-0">
+                          <span className="block text-sm font-bold text-[var(--text-primary)] font-mono tabular-nums">
+                            {formatINR(inst.ltp)}
                           </span>
-                          <span className={`text-xs font-mono font-medium block tabular-numbers ${
-                            isChangePositive ? 'text-bull' : 'text-bear'
-                          }`}>
-                            {isChangePositive ? '+' : ''}{inst.change.toFixed(2)}%
+                          <span
+                            className={`text-xs font-mono font-semibold block tabular-nums ${
+                              isChangePositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                            }`}
+                          >
+                            {formatPercent(inst.change)}
                           </span>
                         </div>
                       </div>
 
-                      {/* Expanded Futures Detail Panel */}
-                      <AnimatePresence>
-                        {expandedAsset?.symbol === inst.symbol && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            className="bg-white/1 border-t border-white/5 p-4 space-y-4"
-                          >
-                            {/* Real-time Ticker Chart */}
-                            <div className="space-y-1">
-                              <span className="text-[9px] font-mono text-gray-500 uppercase tracking-widest block flex items-center gap-1">
-                                <Activity className="w-3.5 h-3.5 text-sky-400" /> Price Chart
+                      {isExpanded && (
+                        <div className="bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] p-4 space-y-4">
+                          <div className="space-y-1.5">
+                            <span className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
+                              <Activity className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                              <span>Intraday Price Trend</span>
+                            </span>
+                            <div className="h-32 w-full bg-[var(--bg-surface)] rounded-lg p-2.5 border border-[var(--border-subtle)]">
+                              <ResponsiveContainer width="100%" height="100%">
+                                <AreaChart
+                                  data={inst.sparkline.map((val, i) => ({ Tick: `T${i}`, Price: val }))}
+                                >
+                                  <YAxis domain={['auto', 'auto']} hide={true} />
+                                  <Tooltip
+                                    contentStyle={{
+                                      backgroundColor: 'var(--bg-surface)',
+                                      border: '1px solid var(--border-subtle)',
+                                      borderRadius: '8px',
+                                      color: 'var(--text-primary)',
+                                    }}
+                                    labelStyle={{
+                                      color: 'var(--text-secondary)',
+                                      fontSize: '12px',
+                                      fontFamily: 'var(--font-mono)',
+                                    }}
+                                    itemStyle={{
+                                      color: isChangePositive ? 'var(--status-bull)' : 'var(--status-bear)',
+                                      fontSize: '12px',
+                                      fontFamily: 'var(--font-mono)',
+                                    }}
+                                  />
+                                  <defs>
+                                    <linearGradient
+                                      id={`colorPrice-${inst.symbol}`}
+                                      x1="0"
+                                      y1="0"
+                                      x2="0"
+                                      y2="1"
+                                    >
+                                      <stop
+                                        offset="5%"
+                                        stopColor={isChangePositive ? '#16A34A' : '#DC2626'}
+                                        stopOpacity={0.22}
+                                      />
+                                      <stop
+                                        offset="95%"
+                                        stopColor={isChangePositive ? '#16A34A' : '#DC2626'}
+                                        stopOpacity={0}
+                                      />
+                                    </linearGradient>
+                                  </defs>
+                                  <Area
+                                    type="monotone"
+                                    dataKey="Price"
+                                    stroke={isChangePositive ? '#16A34A' : '#DC2626'}
+                                    strokeWidth={1.75}
+                                    fillOpacity={1}
+                                    fill={`url(#colorPrice-${inst.symbol})`}
+                                  />
+                                </AreaChart>
+                              </ResponsiveContainer>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-3 text-center text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+                            <div>
+                              <span className="text-xs text-[var(--text-secondary)] block">High</span>
+                              <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                                {formatINR(inst.high)}
                               </span>
-                              <div className="h-28 w-full bg-black/20 rounded-xl p-2.5 border border-white/5">
-                                <ResponsiveContainer width="100%" height="100%">
-                                  <AreaChart data={inst.sparkline.map((val, i) => ({ Tick: `T${i}`, Price: val }))}>
-                                    <YAxis domain={['auto', 'auto']} hide={true} />
-                                    <Tooltip
-                                      contentStyle={{ backgroundColor: '#11141c', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}
-                                      labelStyle={{ color: '#9ca3af', fontSize: '9px', fontFamily: 'monospace' }}
-                                      itemStyle={{ color: isChangePositive ? '#10b981' : '#ef4444', fontSize: '10px', fontFamily: 'monospace' }}
-                                    />
-                                    <defs>
-                                      <linearGradient id={`colorPrice-${inst.symbol}`} x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor={isChangePositive ? '#10b981' : '#ef4444'} stopOpacity={0.25}/>
-                                        <stop offset="95%" stopColor={isChangePositive ? '#10b981' : '#ef4444'} stopOpacity={0}/>
-                                      </linearGradient>
-                                    </defs>
-                                    <Area type="monotone" dataKey="Price" stroke={isChangePositive ? '#10b981' : '#ef4444'} strokeWidth={1.5} fillOpacity={1} fill={`url(#colorPrice-${inst.symbol})`} />
-                                  </AreaChart>
-                                </ResponsiveContainer>
-                              </div>
                             </div>
-
-                            {/* Summary Metrics */}
-                            <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                              <div className="bg-white/3 p-2 rounded">
-                                <span className="text-[10px] text-gray-500 block">High</span>
-                                <span className="font-mono font-semibold text-white tabular-numbers">₹{inst.high.toLocaleString('en-IN', { maximumFractionDigits: 1 })}</span>
-                              </div>
-                              <div className="bg-white/3 p-2 rounded">
-                                <span className="text-[10px] text-gray-500 block">Low</span>
-                                <span className="font-mono font-semibold text-white tabular-numbers">₹{inst.low.toLocaleString('en-IN', { maximumFractionDigits: 1 })}</span>
-                              </div>
-                              <div className="bg-white/3 p-2 rounded">
-                                <span className="text-[10px] text-gray-500 block">Volume</span>
-                                <span className="font-mono font-semibold text-white tabular-numbers">{(inst.volume / 1000000).toFixed(1)}M</span>
-                              </div>
+                            <div>
+                              <span className="text-xs text-[var(--text-secondary)] block">Low</span>
+                              <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                                {formatINR(inst.low)}
+                              </span>
                             </div>
+                            <div>
+                              <span className="text-xs text-[var(--text-secondary)] block">Volume</span>
+                              <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                                {formatVolumeIN(inst.volume)}
+                              </span>
+                            </div>
+                          </div>
 
-                            {/* Execute CTA */}
-                            <button
-                              onClick={() => handleQuickTrade(inst.symbol)}
-                              className="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl text-xs transition text-center cursor-pointer font-sans"
-                            >
-                              Execute Futures Trade
-                            </button>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
+                          <Button
+                            variant="primary"
+                            size="md"
+                            fullWidth
+                            onClick={() => handleQuickTrade(inst.symbol)}
+                          >
+                            Execute Futures Trade
+                          </Button>
+                        </div>
+                      )}
+                    </Panel>
                   );
                 })}
 
-                {futures.filter(inst =>
-                  inst.symbol.toLowerCase().includes(fnoFuturesSearchQuery.toLowerCase()) ||
-                  inst.name.toLowerCase().includes(fnoFuturesSearchQuery.toLowerCase())
-                ).length === 0 && (
-                  <div className="text-center py-12 text-gray-500 text-xs font-sans space-y-2 bg-[#0a0d16]/30 border border-white/5 rounded-2xl">
-                    <p className="font-semibold text-gray-400">No futures contracts match your search</p>
-                    <p className="text-[10px] text-gray-600">Try searching for a different contract symbol (e.g. NIFTY, TCS)</p>
-                  </div>
+                {filteredFutures.length === 0 && (
+                  <EmptyState
+                    title="No futures contracts match your search"
+                    description="Try searching for a different contract symbol such as NIFTY or TCS."
+                  />
                 )}
               </div>
             </div>
           ) : !optionChainApproved ? (
-            <motion.div
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="bg-white/2 border border-white/5 rounded-2xl p-6 space-y-6 font-sans"
-            >
+            <Panel padding="lg" className="space-y-6">
               <div className="space-y-1">
-                <span className="text-[10px] font-mono text-blue-600 dark:text-sky-400 uppercase tracking-widest block font-bold">
-                  OPTIONS CHAIN CONFIGURATOR
+                <span className="text-xs font-medium text-[var(--brand-primary)] block">
+                  Options Chain Setup
                 </span>
-                <h3 className="text-base font-bold text-white tracking-tight">
-                  Configure Indices, Options Chain &amp; Greeks
+                <h3 className="text-base font-bold text-[var(--text-primary)]">
+                  Configure Underlier, Expiry &amp; Greeks
                 </h3>
-                <p className="text-xs text-gray-400">
-                  Select your index underlier, choose weekly expirations, and decide if you want to include real-time Greek metrics like Delta and Theta. Click OK to initialize.
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Choose an index or equity underlier, select weekly expiry, and optionally enable Delta and Theta sensitivities.
                 </p>
               </div>
 
-              {/* Index underlier selector */}
               <div className="space-y-2">
-                <label className="text-[10px] font-mono text-gray-400 uppercase tracking-widest block">
-                  Select Index Underlier
+                <label className="text-xs font-medium text-[var(--text-secondary)] block">
+                  Select Underlier
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {[
@@ -782,42 +805,49 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                     { symbol: 'INFY', name: 'Infosys' },
                     { symbol: 'HDFCBANK', name: 'HDFC Bank' },
                     { symbol: 'SBIN', name: 'SBI' },
-                    { symbol: 'TATAMOTORS', name: 'Tata Motors' }
-                  ].map(idxObj => (
-                    <button
-                      key={idxObj.symbol}
-                      type="button"
-                      onClick={() => setSelectedOptionIndex(idxObj.symbol)}
-                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold text-left transition border ${
-                        selectedOptionIndex === idxObj.symbol
-                          ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-500/15'
-                          : 'bg-white/5 text-gray-400 border-white/5 hover:text-white'
-                      }`}
-                    >
-                      <span className="block font-bold">{idxObj.name}</span>
-                      <span className="block text-[9px] text-gray-500 font-mono">
-                        ₹{(instruments.find(i => i.symbol === idxObj.symbol)?.ltp || 25920.00).toLocaleString('en-IN', { maximumFractionDigits: 1 })}
-                      </span>
-                    </button>
-                  ))}
+                    { symbol: 'TATAMOTORS', name: 'Tata Motors' },
+                  ].map((idxObj) => {
+                    const active = selectedOptionIndex === idxObj.symbol;
+                    const ltp = instruments.find((i) => i.symbol === idxObj.symbol)?.ltp || 25920.0;
+                    return (
+                      <button
+                        key={idxObj.symbol}
+                        type="button"
+                        onClick={() => setSelectedOptionIndex(idxObj.symbol)}
+                        className={`px-3 py-2.5 rounded-lg text-xs font-semibold text-left transition-colors border cursor-pointer ${
+                          active
+                            ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-[var(--brand-fg)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <span className="block font-semibold">{idxObj.name}</span>
+                        <span
+                          className={`block text-xs font-mono tabular-nums mt-0.5 ${
+                            active ? 'opacity-90' : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {formatINR(ltp)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Expiry Selector */}
               <div className="space-y-2">
-                <label className="text-[10px] font-mono text-gray-400 uppercase tracking-widest block">
+                <label className="text-xs font-medium text-[var(--text-secondary)] block">
                   Select Weekly Expiry
                 </label>
                 <div className="flex gap-2 overflow-x-auto pb-1">
-                  {expiries.map(exp => (
+                  {expiries.map((exp) => (
                     <button
                       key={exp}
                       type="button"
                       onClick={() => setSelectedExpiry(exp)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
                         selectedExpiry === exp
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-white/5 text-gray-400 hover:text-white'
+                          ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {exp}
@@ -826,154 +856,158 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                 </div>
               </div>
 
-              {/* Option Greeks Toggle */}
-              <div className="bg-white/2 border border-white/5 p-4 rounded-xl flex items-center justify-between">
+              <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 rounded-xl flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
-                  <span className="text-xs font-bold text-white block">Calculate Option Greeks</span>
-                  <p className="text-[10px] text-gray-500">
-                    Include real-time calculated Delta and Theta sensitivities inside the option chain grid
+                  <span className="text-xs font-semibold text-[var(--text-primary)] block">
+                    Calculate Option Greeks
+                  </span>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Display real-time Delta and Theta columns inside the option chain grid
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowGreeks(!showGreeks)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-                    showGreeks ? 'bg-blue-600' : 'bg-white/10'
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                    showGreeks ? 'bg-[var(--brand-primary)]' : 'bg-[var(--border-strong)]'
                   }`}
                 >
                   <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
                       showGreeks ? 'translate-x-6' : 'translate-x-1'
                     }`}
                   />
                 </button>
               </div>
 
-              {/* OK Action Button */}
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="lg"
+                fullWidth
                 onClick={() => setOptionChainApproved(true)}
-                className="w-full py-3 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-bold rounded-xl text-xs transition uppercase tracking-wider shadow-lg shadow-blue-500/20 cursor-pointer text-center"
               >
-                OK - Load Option Chain &amp; Greeks
-              </button>
-            </motion.div>
-          ) : (() => {
-            return (
-              <div className="space-y-4">
-                {/* Active Indicator & Reset Settings */}
-                <div className="flex justify-between items-center bg-blue-500/10 border border-blue-500/20 p-3 rounded-xl">
-                  <div className="flex items-center gap-2">
-                    <span className="relative flex h-2 w-2">
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
-                    </span>
-                    <span className="text-xs font-semibold text-blue-600 dark:text-sky-400">
-                      Options Chain Simulation Active
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => setOptionChainApproved(false)}
-                    className="text-[10px] font-bold text-blue-600 dark:text-sky-400 hover:underline bg-white/5 px-2.5 py-1 rounded-lg border border-white/5"
-                  >
-                    ← Reconfigure Setup
-                  </button>
-                </div>
-                {/* Index & Stock Underliers Selector with real-time search */}
-                <div className="space-y-3 bg-white/[0.02] border border-white/5 rounded-xl p-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono text-gray-500 uppercase tracking-widest block">Select Underlier (Indices & Stocks)</span>
-                    {/* Compact Search Bar for F&O Options Underlier */}
-                    <div className="relative w-full sm:w-56">
-                      <input
-                        type="text"
-                        placeholder="Search underlier (e.g., ZOMATO)..."
-                        value={fnoOptionsSearchQuery ?? ''}
-                        onChange={e => setFnoOptionsSearchQuery(e.target.value)}
-                        className="w-full bg-[#07090e] border border-white/10 rounded-lg pl-7 pr-7 py-1 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      />
-                      <Search className="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-2" />
-                      {fnoOptionsSearchQuery && (
-                        <button
-                          onClick={() => setFnoOptionsSearchQuery('')}
-                          className="absolute right-2 top-1 text-gray-500 hover:text-white border-0 bg-transparent cursor-pointer py-1"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                Load Option Chain &amp; Greeks
+              </Button>
+            </Panel>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex justify-between items-center bg-[var(--brand-subtle)] border border-[var(--border-subtle)] p-3 rounded-lg gap-3">
+                <span className="text-xs font-semibold text-[var(--brand-primary)]">
+                  Options Chain Active
+                </span>
+                <Button variant="secondary" size="sm" onClick={() => setOptionChainApproved(false)}>
+                  Reconfigure Setup
+                </Button>
+              </div>
 
-                  <div className="flex gap-1.5 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
-                    {/* Filter and Map ALL 62 instruments from useApp store */}
-                    {filteredOptionsUnderliers.map(inst => {
-                      const displayName = inst.symbol === 'NIFTY 50' ? 'Nifty 50' : 
-                                          inst.symbol === 'BANKNIFTY' ? 'Bank Nifty' :
-                                          inst.symbol === 'FINNIFTY' ? 'Fin Nifty' :
-                                          inst.symbol === 'SENSEX' ? 'Sensex' :
-                                          inst.symbol === 'MIDCPNIFTY' ? 'Midcap Nifty' : inst.symbol;
-                      return (
-                        <button
-                          key={inst.symbol}
-                          onClick={() => {
-                            setSelectedOptionIndex(inst.symbol);
-                          }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition border ${
-                            selectedOptionIndex === inst.symbol
-                              ? 'bg-blue-600 border-blue-600 text-white dark:bg-sky-500 dark:text-black dark:border-sky-500 shadow-md'
-                              : 'bg-white/5 text-gray-400 border-white/5 hover:text-white hover:border-white/10'
-                          }`}
-                        >
-                          {displayName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Expiry Selector */}
-                <div className="space-y-2">
-                  <span className="text-[10px] font-mono text-gray-500 uppercase tracking-widest block">Select Weekly Expiry</span>
-                  <div className="flex gap-1.5 overflow-x-auto pb-1">
-                    {expiries.map(exp => (
+              <Panel padding="sm" className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Select Underlier (Indices &amp; Stocks)
+                  </span>
+                  <div className="relative w-full sm:w-60">
+                    <input
+                      type="text"
+                      placeholder="Filter underlier (e.g. RELIANCE)..."
+                      value={fnoOptionsSearchQuery ?? ''}
+                      onChange={(e) => setFnoOptionsSearchQuery(e.target.value)}
+                      className="w-full h-9 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg pl-8 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    />
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    {fnoOptionsSearchQuery && (
                       <button
-                        key={exp}
-                        onClick={() => setSelectedExpiry(exp)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
-                          selectedExpiry === exp ? 'bg-blue-600 dark:bg-sky-500 text-white dark:text-black' : 'bg-white/5 text-gray-400 hover:text-white'
+                        type="button"
+                        onClick={() => setFnoOptionsSearchQuery('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {filteredOptionsUnderliers.map((inst) => {
+                    const displayName =
+                      inst.symbol === 'NIFTY 50'
+                        ? 'Nifty 50'
+                        : inst.symbol === 'BANKNIFTY'
+                        ? 'Bank Nifty'
+                        : inst.symbol === 'FINNIFTY'
+                        ? 'Fin Nifty'
+                        : inst.symbol === 'SENSEX'
+                        ? 'Sensex'
+                        : inst.symbol === 'MIDCPNIFTY'
+                        ? 'Midcap Nifty'
+                        : inst.symbol;
+                    const active = selectedOptionIndex === inst.symbol;
+                    return (
+                      <button
+                        key={inst.symbol}
+                        type="button"
+                        onClick={() => setSelectedOptionIndex(inst.symbol)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer ${
+                          active
+                            ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-[var(--brand-fg)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                         }`}
                       >
-                        {exp}
+                        {displayName}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
+              </Panel>
 
-                {/* Underlier spot indicator */}
-                <div className="flex justify-between items-center bg-[#11141c] border border-white/5 p-3 rounded-xl text-xs">
-                  <div className="space-y-0.5">
-                    <span className="font-mono text-xs font-bold text-gray-400">{selectedOptionIndex} SPOT</span>
-                    <span className="block font-bold text-white tabular-numbers">₹{spotPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                  </div>
-                  <button
-                    onClick={() => setShowGreeks(!showGreeks)}
-                    className="text-[10px] bg-white/5 text-blue-600 dark:text-sky-400 hover:bg-white/10 px-2.5 py-1.5 rounded-lg border border-white/5 font-semibold uppercase flex items-center gap-1"
-                  >
-                    <Percent className="w-3.5 h-3.5" /> {showGreeks ? 'Hide Greeks' : 'Show Greeks'}
-                  </button>
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-[var(--text-secondary)] block">
+                  Weekly Expiry
+                </span>
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {expiries.map((exp) => (
+                    <button
+                      key={exp}
+                      type="button"
+                      onClick={() => setSelectedExpiry(exp)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer ${
+                        selectedExpiry === exp
+                          ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {exp}
+                    </button>
+                  ))}
                 </div>
+              </div>
 
-                {/* Option Chain Grid view */}
-                <div className="border border-white/5 rounded-xl overflow-hidden bg-[#0b0e14] overflow-x-auto w-full">
-                  <div className="min-w-[550px] md:min-w-full">
-                    {/* Table Header */}
-                    <div className="grid grid-cols-7 text-center py-2 bg-white/5 border-b border-white/10 text-[9px] font-mono text-gray-400 uppercase tracking-wider">
-                      <div className="col-span-3 text-emerald-400 font-bold">Calls</div>
-                      <div className="bg-white/3 text-white border-x border-white/5">Strike</div>
-                      <div className="col-span-3 text-red-400 font-bold">Puts</div>
+              <Panel padding="sm" className="flex justify-between items-center gap-3">
+                <div className="space-y-0.5">
+                  <span className="font-mono text-xs font-medium text-[var(--text-secondary)] block">
+                    {selectedOptionIndex} Spot Price
+                  </span>
+                  <span className="block text-base font-bold text-[var(--text-primary)] font-mono tabular-nums">
+                    {formatINR(spotPrice)}
+                  </span>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => setShowGreeks(!showGreeks)}>
+                  <Percent className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                  <span>{showGreeks ? 'Hide Greeks' : 'Show Greeks'}</span>
+                </Button>
+              </Panel>
+
+              <Panel padding="none" className="overflow-hidden">
+                <div className="overflow-x-auto w-full">
+                  <div className="min-w-[600px] md:min-w-full">
+                    <div className="grid grid-cols-7 text-center py-2.5 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] text-xs font-semibold">
+                      <div className="col-span-3 text-[var(--status-bull)]">Calls (CE)</div>
+                      <div className="text-[var(--text-primary)] border-x border-[var(--border-subtle)]">
+                        Strike
+                      </div>
+                      <div className="col-span-3 text-[var(--status-bear)]">Puts (PE)</div>
                     </div>
 
-                    {/* Column labels */}
-                    <div className="grid grid-cols-7 text-center py-1.5 border-b border-white/5 text-[9px] font-semibold text-gray-500">
+                    <div className="grid grid-cols-7 text-center py-2 border-b border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)]">
                       {showGreeks ? (
                         <>
                           <div>Delta</div>
@@ -987,7 +1021,9 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                           <div>LTP</div>
                         </>
                       )}
-                      <div className="bg-white/1 text-gray-300 border-x border-white/5">Strike</div>
+                      <div className="border-x border-[var(--border-subtle)] text-[var(--text-primary)]">
+                        Price
+                      </div>
                       {showGreeks ? (
                         <>
                           <div>LTP</div>
@@ -1003,84 +1039,139 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                       )}
                     </div>
 
-                    {/* Chain rows */}
-                    <div className="divide-y divide-white/5">
+                    <div className="divide-y divide-[var(--border-subtle)]">
                       {(() => {
-                        const filteredChain = currentOptionChain.filter(item => {
+                        const filteredChain = currentOptionChain.filter((item) => {
                           if (!fnoOptionsSearchQuery) return true;
                           const q = fnoOptionsSearchQuery.trim().toLowerCase();
-                          
-                          // If they typed an underlier like "reliance", hide non-matching but we already switch automatically.
-                          // Let's filter by strike number if present.
                           const numbers = q.match(/\d+/);
                           if (numbers) {
                             return item.strike.toString().includes(numbers[0]);
                           }
-                          
-                          // Otherwise, if they just type "ce" or "pe", show all (and fade non-matching column inside)
-                          if (q.includes('ce') || q.includes('pe') || q.includes('call') || q.includes('put')) {
+                          if (
+                            q.includes('ce') ||
+                            q.includes('pe') ||
+                            q.includes('call') ||
+                            q.includes('put')
+                          ) {
                             return true;
                           }
-                          
-                          return item.strike.toString().includes(q) || selectedOptionIndex.toLowerCase().includes(q);
+                          return (
+                            item.strike.toString().includes(q) ||
+                            selectedOptionIndex.toLowerCase().includes(q)
+                          );
                         });
 
                         if (filteredChain.length === 0) {
                           return (
-                            <div className="text-center py-12 text-gray-500 text-xs font-sans space-y-2">
-                              <p className="font-semibold text-gray-400">No option strikes match your search</p>
-                              <p className="text-[10px] text-gray-600">Try searching for a strike price like "24300" or a specific index/stock</p>
+                            <div className="text-center py-10 text-[var(--text-secondary)] text-xs space-y-1">
+                              <p className="font-semibold text-[var(--text-primary)]">
+                                No option strikes match your search
+                              </p>
+                              <p>Try entering a strike price such as 24300 or switch underlier.</p>
                             </div>
                           );
                         }
 
-                        return filteredChain.map(item => {
+                        return filteredChain.map((item) => {
                           const isCallItm = item.strike < spotPrice;
                           const isPutItm = item.strike > spotPrice;
-
                           const underlierName = selectedOptionIndex.split(' ')[0];
-
                           const q = fnoOptionsSearchQuery.toLowerCase();
-                          const hideCe = (q.includes('pe') || q.includes('put')) && !(q.includes('ce') || q.includes('call'));
-                          const hidePe = (q.includes('ce') || q.includes('call')) && !(q.includes('pe') || q.includes('put'));
+                          const hideCe =
+                            (q.includes('pe') || q.includes('put')) &&
+                            !(q.includes('ce') || q.includes('call'));
+                          const hidePe =
+                            (q.includes('ce') || q.includes('call')) &&
+                            !(q.includes('pe') || q.includes('put'));
 
                           return (
-                            <div key={item.strike} className="grid grid-cols-7 text-center items-center py-2 text-xs tabular-numbers hover:bg-white/5 transition">
-                              {/* CALL side metrics */}
-                              <div className={`py-1 ${isCallItm ? 'bg-emerald-500/5' : ''} ${hideCe ? 'opacity-20' : ''}`}>
-                                <span className="text-gray-400">{showGreeks ? item.calls.delta.toFixed(2) : `${(item.calls.oi / 1000).toFixed(0)}k`}</span>
-                              </div>
-                              <div className={`py-1 ${isCallItm ? 'bg-emerald-500/5' : ''} ${hideCe ? 'opacity-20' : ''}`}>
-                                <span className="text-gray-400">{showGreeks ? item.calls.theta.toFixed(1) : `${(item.calls.volume / 1000).toFixed(0)}k`}</span>
+                            <div
+                              key={item.strike}
+                              className="grid grid-cols-7 text-center items-center py-2 text-xs font-mono tabular-nums hover:bg-[var(--bg-elevated)] transition-colors"
+                            >
+                              <div
+                                className={`py-1.5 ${
+                                  isCallItm ? 'bg-[var(--status-bull-bg)]' : ''
+                                } ${hideCe ? 'opacity-25' : ''}`}
+                              >
+                                <span className="text-[var(--text-secondary)]">
+                                  {showGreeks
+                                    ? item.calls.delta.toFixed(2)
+                                    : formatVolumeIN(item.calls.oi)}
+                                </span>
                               </div>
                               <div
-                                onClick={() => !hideCe && handleQuickTrade(`${underlierName} ${formatExpiryForSymbol(selectedExpiry)} ${item.strike} CE`)}
-                                className={`py-1 font-bold text-emerald-400 cursor-pointer hover:bg-emerald-500/10 rounded transition ${
-                                  isCallItm ? 'bg-emerald-500/10' : ''
-                                } ${hideCe ? 'opacity-20 pointer-events-none' : ''}`}
+                                className={`py-1.5 ${
+                                  isCallItm ? 'bg-[var(--status-bull-bg)]' : ''
+                                } ${hideCe ? 'opacity-25' : ''}`}
                               >
-                                ₹{item.calls.ltp.toFixed(1)}
+                                <span className="text-[var(--text-secondary)]">
+                                  {showGreeks
+                                    ? item.calls.theta.toFixed(1)
+                                    : formatVolumeIN(item.calls.volume)}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={hideCe}
+                                onClick={() =>
+                                  !hideCe &&
+                                  handleQuickTrade(
+                                    `${underlierName} ${formatExpiryForSymbol(selectedExpiry)} ${
+                                      item.strike
+                                    } CE`
+                                  )
+                                }
+                                className={`py-1.5 font-semibold text-[var(--status-bull)] cursor-pointer hover:underline ${
+                                  isCallItm ? 'bg-[var(--status-bull-bg)]' : ''
+                                } ${hideCe ? 'opacity-25 pointer-events-none' : ''}`}
+                              >
+                                {formatINR(item.calls.ltp, { decimals: 1 })}
+                              </button>
+
+                              <div className="bg-[var(--bg-elevated)] text-[var(--text-primary)] border-x border-[var(--border-subtle)] font-bold py-1.5 text-center">
+                                {formatNumberIN(item.strike)}
                               </div>
 
-                              {/* STRIKE price center */}
-                              <div className="bg-white/3 text-white border-x border-white/5 font-bold py-1 text-center font-mono">
-                                {item.strike}
-                              </div>
-
-                              {/* PUT side metrics */}
+                              <button
+                                type="button"
+                                disabled={hidePe}
+                                onClick={() =>
+                                  !hidePe &&
+                                  handleQuickTrade(
+                                    `${underlierName} ${formatExpiryForSymbol(selectedExpiry)} ${
+                                      item.strike
+                                    } PE`
+                                  )
+                                }
+                                className={`py-1.5 font-semibold text-[var(--status-bear)] cursor-pointer hover:underline ${
+                                  isPutItm ? 'bg-[var(--status-bear-bg)]' : ''
+                                } ${hidePe ? 'opacity-25 pointer-events-none' : ''}`}
+                              >
+                                {formatINR(item.puts.ltp, { decimals: 1 })}
+                              </button>
                               <div
-                                onClick={() => !hidePe && handleQuickTrade(`${underlierName} ${formatExpiryForSymbol(selectedExpiry)} ${item.strike} PE`)}
-                                className={`py-1 font-bold text-red-400 cursor-pointer hover:bg-red-500/10 rounded transition ${
-                                  isPutItm ? 'bg-red-500/10' : ''
-                                } ${hidePe ? 'opacity-20 pointer-events-none' : ''}`}
+                                className={`py-1.5 ${
+                                  isPutItm ? 'bg-[var(--status-bear-bg)]' : ''
+                                } ${hidePe ? 'opacity-25' : ''}`}
                               >
-                                ₹{item.puts.ltp.toFixed(1)}
+                                <span className="text-[var(--text-secondary)]">
+                                  {showGreeks
+                                    ? item.puts.theta.toFixed(1)
+                                    : formatVolumeIN(item.puts.volume)}
+                                </span>
                               </div>
-                              <div className={`py-1 ${isPutItm ? 'bg-red-500/5' : ''} ${hidePe ? 'opacity-20' : ''}`}>
-                                <span className="text-gray-400">{showGreeks ? item.puts.theta.toFixed(1) : `${(item.puts.volume / 1000).toFixed(0)}k`}</span>
-                              </div>
-                              <div className={`py-1 ${isPutItm ? 'bg-red-500/5' : ''} ${hidePe ? 'opacity-20' : ''}`}>
-                                <span className="text-gray-400">{showGreeks ? item.puts.delta.toFixed(2) : `${(item.puts.oi / 1000).toFixed(0)}k`}</span>
+                              <div
+                                className={`py-1.5 ${
+                                  isPutItm ? 'bg-[var(--status-bear-bg)]' : ''
+                                } ${hidePe ? 'opacity-25' : ''}`}
+                              >
+                                <span className="text-[var(--text-secondary)]">
+                                  {showGreeks
+                                    ? item.puts.delta.toFixed(2)
+                                    : formatVolumeIN(item.puts.oi)}
+                                </span>
                               </div>
                             </div>
                           );
@@ -1089,80 +1180,73 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                     </div>
                   </div>
                 </div>
+              </Panel>
 
-                <div className="p-3 bg-sky-500/5 rounded-xl border border-sky-500/10 text-[10px] text-gray-400">
-                  💡 **ITM contracts** are highlighted in subtle background tint shading. Tapping any **LTP value** pre-fills and opens the order executing ticket instantly.
-                </div>
+              <div className="p-3 bg-[var(--brand-subtle)] rounded-lg border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+                <strong>ITM contracts</strong> are highlighted with subtle directional shading. Tap any{' '}
+                <strong>LTP value</strong> to pre-fill and open the order ticket directly.
               </div>
-            );
-          })()}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Dynamic Slide-up Watchlist search and add modal */}
-      <AnimatePresence>
-        {showSearchModal && (
-          <div className="fixed inset-0 bg-[#0b0e14]/80  z-50 flex items-end sm:items-center justify-center p-4">
-            <motion.div
-              initial={{ y: 100, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 100, opacity: 0 }}
-              className="bg-[#11141c] border border-white/10 rounded-2xl w-full max-w-md p-6 space-y-4"
-            >
-              <div className="flex justify-between items-center">
-                <h3 className="text-base font-semibold text-white">Add Instrument</h3>
-                <button onClick={() => setShowSearchModal(false)} className="p-1 hover:bg-white/5 rounded-lg text-gray-400 hover:text-white">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+      {/* Add Instrument Modal */}
+      <Modal
+        isOpen={showSearchModal}
+        onClose={() => setShowSearchModal(false)}
+        title="Add Instrument"
+        subtitle="Add equities or indices to your custom watchlist"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search RELIANCE, TCS, INFY..."
+              value={searchQuery ?? ''}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg pl-10 pr-4 text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)] placeholder:text-[var(--text-muted)]"
+              autoFocus
+            />
+          </div>
 
-              {/* Search Bar input */}
-              <div className="relative">
-                <Search className="w-4 h-4 text-gray-500 absolute left-3 top-3.5" />
-                <input
-                  type="text"
-                  placeholder="Search RELIANCE, TCS, INFY..."
-                  value={searchQuery ?? ''}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-3 text-sm text-white focus:outline-none focus:border-sky-500 placeholder-gray-600 transition"
-                  autoFocus
-                />
-              </div>
-
-              {/* Search list */}
-              <div className="max-h-60 overflow-y-auto divide-y divide-white/5">
-                {searchResults.map(inst => (
-                  <div key={inst.symbol} className="flex justify-between items-center py-2.5">
-                    <div className="space-y-0.5">
-                      <span className="font-mono font-bold text-xs text-white">{inst.symbol}</span>
-                      <span className="block text-[10px] text-gray-400">{inst.name}</span>
-                    </div>
-                    {myWatchlist.includes(inst.symbol) ? (
-                      <button
-                        onClick={(e) => removeFromWatchlist(inst.symbol, e)}
-                        className="px-3 py-1.5 bg-red-500/20 text-red-400 rounded-lg text-[10px] font-bold hover:bg-red-500/30 transition cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => addToWatchlist(inst.symbol)}
-                        className="px-3 py-1.5 bg-sky-500 text-white rounded-lg text-[10px] font-bold hover:bg-sky-600 transition cursor-pointer"
-                      >
-                        Add
-                      </button>
-                    )}
-                  </div>
-                ))}
-
-                {searchResults.length === 0 && (
-                  <div className="text-center py-6 text-gray-500 text-xs">No matching symbols found.</div>
+          <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+            {searchResults.map((inst) => (
+              <div key={inst.symbol} className="flex justify-between items-center py-2.5 gap-3">
+                <div className="min-w-0">
+                  <span className="font-mono font-semibold text-xs text-[var(--text-primary)] block">
+                    {inst.symbol}
+                  </span>
+                  <span className="block text-xs text-[var(--text-secondary)] truncate">
+                    {inst.name}
+                  </span>
+                </div>
+                {myWatchlist.includes(inst.symbol) ? (
+                  <Button
+                    variant="danger-subtle"
+                    size="sm"
+                    onClick={(e) => removeFromWatchlist(inst.symbol, e)}
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <Button variant="primary" size="sm" onClick={() => addToWatchlist(inst.symbol)}>
+                    Add
+                  </Button>
                 )}
               </div>
-            </motion.div>
+            ))}
+
+            {searchResults.length === 0 && (
+              <div className="text-center py-6 text-[var(--text-secondary)] text-xs">
+                No matching symbols found.
+              </div>
+            )}
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      </Modal>
 
       <SebiRiskModal
         isOpen={showSebiModal}
