@@ -125,11 +125,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
 
   const openPositions = React.useMemo(() => (positions || []).filter(p => p.status === 'Open'), [positions]);
 
-  const { winRate, winsCount, totalClosedCount, openPositionsPnl } = React.useMemo(() => {
+  const { winRate, winsCount, totalClosedCount, openPositionsPnl, realizedPnl } = React.useMemo(() => {
     const closedPositions = (positions || []).filter(p => p.status === 'Closed');
     const wins = closedPositions.filter(p => (p.realizedPnl || 0) > 0).length;
     const total = closedPositions.length;
     const winRateVal = total > 0 ? Math.round((wins / total) * 100) : 0;
+    const closedPnl = closedPositions.reduce((acc, p) => acc + (p.realizedPnl || 0), 0);
 
     const openPnl = openPositions.reduce((acc, p) => {
       const singlePnl = p.direction === 'Long' ? (p.currentPrice - p.entryPrice) : (p.entryPrice - p.currentPrice);
@@ -140,13 +141,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
       winRate: winRateVal,
       winsCount: wins,
       totalClosedCount: total,
-      openPositionsPnl: openPnl
+      openPositionsPnl: openPnl,
+      realizedPnl: closedPnl
     };
   }, [positions, openPositions]);
 
   if (!user) return null;
-
-  const realizedPnl = user.virtualBalance - user.initialBalance;
 
   return (
     <div className="space-y-6 w-full">

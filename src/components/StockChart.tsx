@@ -338,12 +338,12 @@ export const NativeTechnicalGauge: React.FC<{ candles: Candle[]; activeAsset: In
 let baseTimeCache: Record<string, number> = {};
 let lastLengthCache: Record<string, number> = {};
 
-const enrichCandlesWithTimestamps = (rawCandles: Candle[], tf: string) => {
+const enrichCandlesWithTimestamps = (rawCandles: Candle[], tf: string, symbol: string = 'DEFAULT') => {
   const n = rawCandles.length;
   if (n === 0) return [];
   
-  // Use a stable base time for a given timeframe and length to prevent shifting all candles forward every render
-  const cacheKey = tf;
+  // Use a stable base time for a given symbol, timeframe, and length to prevent shifting all candles forward every render
+  const cacheKey = `${symbol}_${tf}`;
   if (!baseTimeCache[cacheKey] || lastLengthCache[cacheKey] !== n) {
     baseTimeCache[cacheKey] = Math.floor(Date.now() / 1000);
     lastLengthCache[cacheKey] = n;
@@ -701,6 +701,22 @@ export const TradingViewChart: React.FC<{
     activeToolRef.current = activeTool;
   }, [activeTool]);
 
+  // Reset drawings, AI advisor notes, and candle cache whenever symbol changes
+  useEffect(() => {
+    lastCandlesRef.current = [];
+    setCustomLines([]);
+    setTrendlines([]);
+    setTrendlineStart(null);
+    setFibLevelsList([]);
+    setFibStartPrice(null);
+    setRRSetup(null);
+    setRREntryPrice(null);
+    setRRTargetPrice(null);
+    setCustomMarkers([]);
+    setAnalysisResult('');
+    setAnalysisSteps('');
+  }, [symbol]);
+
   // Initialize and synchronize chart
   useEffect(() => {
     if (!chartContainerRef.current) return;
@@ -772,7 +788,7 @@ export const TradingViewChart: React.FC<{
     }
 
     // 2. Enrich candles with sequential timestamps for lightweight-charts
-    const enrichedCandles = enrichCandlesWithTimestamps(candles, timeframe);
+    const enrichedCandles = enrichCandlesWithTimestamps(candles, timeframe, symbol);
 
     // 3. Setup primary series based on chartType
     const greenColor = '#10b981';
@@ -1513,13 +1529,14 @@ export const TradingViewChart: React.FC<{
       bbUpperSeriesRef.current = null;
       bbLowerSeriesRef.current = null;
       bbBasisSeriesRef.current = null;
+      lastCandlesRef.current = [];
     };
-  }, [timeframe, chartType, showEMA, showSMA, showBB, showVolume, showAutoSR, showRSI, showMACD, customLines, trendlines, trendlineStart, fibLevelsList, fibStartPrice, rrSetup, customMarkers, chartTheme, themeConfig, showSupertrend, showVWAP, showEma50_200, showPatternMarkers]);
+  }, [symbol, timeframe, chartType, showEMA, showSMA, showBB, showVolume, showAutoSR, showRSI, showMACD, customLines, trendlines, trendlineStart, fibLevelsList, fibStartPrice, rrSetup, customMarkers, chartTheme, themeConfig, showSupertrend, showVWAP, showEma50_200, showPatternMarkers]);
 
   // Smoothly update series data whenever candles change without recreating the Lightweight Chart instance
   useEffect(() => {
     if (!chartRef.current || candles.length === 0) return;
-    const enrichedCandles = enrichCandlesWithTimestamps(candles, timeframe);
+    const enrichedCandles = enrichCandlesWithTimestamps(candles, timeframe, symbol);
 
     const isTickUpdate = 
       lastCandlesRef.current.length === candles.length && 
@@ -1596,7 +1613,7 @@ export const TradingViewChart: React.FC<{
       bbLowerSeriesRef.current.setData(enrichedCandles.filter(c => c.bbLower !== undefined).map(c => ({ time: c.timestamp as UTCTimestamp, value: c.bbLower! })));
       bbBasisSeriesRef.current.setData(enrichedCandles.filter(c => c.bbBasis !== undefined).map(c => ({ time: c.timestamp as UTCTimestamp, value: c.bbBasis! })));
     }
-  }, [candles, timeframe, chartType]);
+  }, [candles, symbol, timeframe, chartType]);
 
   const riskRewardRatio = useMemo(() => {
     if (!rrSetup) return null;
@@ -2420,12 +2437,12 @@ const StockChartBase: React.FC<StockChartProps> = ({
         if (timeframe === '1D') {
           const d = new Date(now);
           d.setDate(d.getDate() - (count - 1 - i));
-          timeStr = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+          timeStr = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
         } else {
           const m = new Date(now);
           const minsToSubtract = (count - 1 - i) * (timeframe === '1m' ? 1 : timeframe === '5m' ? 5 : timeframe === '15m' ? 15 : 60);
           m.setMinutes(m.getMinutes() - minsToSubtract);
-          timeStr = m.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+          timeStr = m.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
         }
 
         generatedCandles.unshift({

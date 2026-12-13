@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
-import { useMainApp } from '../store';
+import { useMainApp, useMarketData } from '../store';
 import { getApiUrl } from '../config';
 import { 
   ShieldCheck, BrainCircuit, MessageSquare, 
@@ -20,6 +20,7 @@ export const AICoach: React.FC = React.memo(() => {
     user,
     cognitiveRules
   } = useMainApp();
+  const { instruments } = useMarketData();
 
   const [activeTab, setActiveTab] = useState<'chat' | 'scorecard'>('chat');
   const [expandedInsightId, setExpandedInsightId] = useState<string | null>(null);
@@ -134,7 +135,12 @@ export const AICoach: React.FC = React.memo(() => {
       let fallbackMsg = "Trading is 10% strategy and 90% discipline. Stick to your position sizing rules and never trade without a predefined stop-loss.";
 
       if (lower.includes("analyze") || lower.includes("nifty") || lower.includes("reliance")) {
-        fallbackMsg = "**Key Technical Setup (Nifty 50):**\n• **Support Zone:** 24,520 – 24,550\n• **Resistance / Trigger:** 24,675\n• **Action Plan:** Wait for a clean 15-min candle close above 24,675 with a strict stop-loss at 24,630 (1:2 Risk-Reward).";
+        const niftySpot = instruments.find(i => i.symbol === 'NIFTY 50')?.ltp || 25920;
+        const supLow = Math.round((niftySpot * 0.994) / 10) * 10;
+        const supHigh = Math.round((niftySpot * 0.997) / 10) * 10;
+        const resLvl = Math.round((niftySpot * 1.004) / 10) * 10;
+        const slLvl = Math.round((resLvl - 45) / 5) * 5;
+        fallbackMsg = `**Key Technical Setup (Nifty 50 @ ₹${niftySpot.toLocaleString('en-IN', { maximumFractionDigits: 2 })}):**\n• **Support Zone:** ${supLow.toLocaleString('en-IN')} – ${supHigh.toLocaleString('en-IN')}\n• **Resistance / Trigger:** ${resLvl.toLocaleString('en-IN')}\n• **Action Plan:** Wait for a clean 15-min candle close above ${resLvl.toLocaleString('en-IN')} with a strict stop-loss near ${slLvl.toLocaleString('en-IN')} (1:2 Risk-Reward).`;
       } else if (isHinglish) {
         fallbackMsg = "Bhai, sabse pehle ek gehra breath lo aur trading screen thodi der ke liye band kar do. Loss ke baad turant revenge trade bilkul mat lena. Capital bachaoge toh kal naya mauka zaroor milega!";
       } else if (lower.includes("loss") || lower.includes("revenge")) {

@@ -636,7 +636,13 @@ export const Analytics: React.FC = React.memo(() => {
             <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <span className="text-[10px] text-blue-600 dark:text-sky-400 uppercase font-mono font-bold tracking-wider">AI Mindset Advisor</span>
-              <p className="text-[10px] text-slate-500 dark:text-gray-400 leading-relaxed font-sans" dangerouslySetInnerHTML={{ __html: cognitiveAdvice.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') }} />
+              <p className="text-[10px] text-slate-500 dark:text-gray-400 leading-relaxed font-sans">
+                {cognitiveAdvice.split(/(\*\*.*?\*\*)/g).map((part, idx) =>
+                  part.startsWith('**') && part.endsWith('**')
+                    ? <strong key={idx}>{part.slice(2, -2)}</strong>
+                    : <React.Fragment key={idx}>{part}</React.Fragment>
+                )}
+              </p>
             </div>
           </div>
         </div>

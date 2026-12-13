@@ -179,7 +179,7 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
     return instruments.find(i => i.symbol === selectedOptionIndex) || instruments[0];
   }, [instruments, selectedOptionIndex]);
 
-  const spotPrice = selectedIndexInstrument ? selectedIndexInstrument.ltp : 24325.85;
+  const spotPrice = selectedIndexInstrument ? selectedIndexInstrument.ltp : 25920.00;
 
   const currentOptionChain = React.useMemo(() => {
     // Round spot price to nearest 5 points to prevent unnecessary recalculation on micro-tick churn
@@ -686,7 +686,8 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                                 <Activity className="w-3.5 h-3.5 text-sky-400" /> Price Chart
                               </span>
                               <div className="h-28 w-full bg-black/20 rounded-xl p-2.5 border border-white/5">
-                                <AreaChart width={140} height={40} data={inst.sparkline.map((val, i) => ({ Tick: `T${i}`, Price: val }))}>
+                                <ResponsiveContainer width="100%" height="100%">
+                                  <AreaChart data={inst.sparkline.map((val, i) => ({ Tick: `T${i}`, Price: val }))}>
                                     <YAxis domain={['auto', 'auto']} hide={true} />
                                     <Tooltip
                                       contentStyle={{ backgroundColor: '#11141c', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}
@@ -701,6 +702,7 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                                     </defs>
                                     <Area type="monotone" dataKey="Price" stroke={isChangePositive ? '#10b981' : '#ef4444'} strokeWidth={1.5} fillOpacity={1} fill={`url(#colorPrice-${inst.symbol})`} />
                                   </AreaChart>
+                                </ResponsiveContainer>
                               </div>
                             </div>
 
@@ -794,7 +796,7 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                     >
                       <span className="block font-bold">{idxObj.name}</span>
                       <span className="block text-[9px] text-gray-500 font-mono">
-                        ₹{(instruments.find(i => i.symbol === idxObj.symbol)?.ltp || 24325.85).toLocaleString('en-IN', { maximumFractionDigits: 1 })}
+                        ₹{(instruments.find(i => i.symbol === idxObj.symbol)?.ltp || 25920.00).toLocaleString('en-IN', { maximumFractionDigits: 1 })}
                       </span>
                     </button>
                   ))}

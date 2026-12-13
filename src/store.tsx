@@ -316,13 +316,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         
         setIsMarketOpen(currentMinutes >= openMinutes && currentMinutes <= closeMinutes);
       } catch (e) {
-        // Fallback in case of parsing issue
-        const d = new Date();
-        const utcHour = d.getUTCHours();
-        const utcMin = d.getUTCMinutes();
-        const istHour = (utcHour + 5) % 24 + (utcMin + 30 >= 60 ? 1 : 0);
-        const istMin = (utcMin + 30) % 60;
-        const day = d.getUTCDay();
+        // Fallback IST computation using explicit +05:30 offset from UTC
+        const istDate = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+        const istHour = istDate.getUTCHours();
+        const istMin = istDate.getUTCMinutes();
+        const day = istDate.getUTCDay();
         if (day === 0 || day === 6) {
           setIsMarketOpen(false);
         } else {
@@ -388,7 +386,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 isPro: false,
                 role: 'user',
                 llmConfig: {
-                  selectedModel: 'gemini-3.6-flash',
+                  selectedModel: 'gemini-4-hydrogen',
                   temperature: 0.6,
                   systemPersona: 'Market Veteran',
                   customGrounding: '',
@@ -492,6 +490,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isMarketOpenRef.current = isMarketOpen;
   }, [isMarketOpen]);
 
+  const challengesRef = useRef(challenges);
+  useEffect(() => {
+    challengesRef.current = challenges;
+  }, [challenges]);
+
+  const cognitiveRulesRef = useRef(cognitiveRules);
+  useEffect(() => {
+    cognitiveRulesRef.current = cognitiveRules;
+  }, [cognitiveRules]);
+
   // Sync state back to Firestore on structural user-driven state changes with 2s debounce
   const positionsStructuralKey = useMemo(() => {
     return JSON.stringify(positions.map(p => ({ id: p.id, symbol: p.symbol, status: p.status, quantity: p.quantity, entryPrice: p.entryPrice, stopLoss: p.stopLoss, target: p.target })));
@@ -543,7 +551,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isPro: false,
       role: 'user',
       llmConfig: {
-        selectedModel: 'gemini-3.8-flash',
+        selectedModel: 'gemini-4-hydrogen',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -649,7 +657,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isPro: false,
       role: 'user',
       llmConfig: {
-        selectedModel: 'gemini-3.6-flash',
+        selectedModel: 'gemini-4-hydrogen',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -728,7 +736,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const underlierName = parts[0];
         const underlierSymbol = underlierName === 'NIFTY' ? 'NIFTY 50' : underlierName;
         const underlier = instruments.find(i => i.symbol === underlierSymbol || i.symbol.startsWith(underlierName));
-        const spot = underlier ? underlier.ltp : 24325.85;
+        const spot = underlier ? underlier.ltp : 25920.00;
         const strikeStep = (underlierName === 'BANKNIFTY' || underlierName === 'SENSEX' || underlierName === 'FINNIFTY') ? 100 : 50;
         const distance = strike - spot;
 
@@ -1473,7 +1481,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUser(prev => {
       if (!prev) return null;
       const currentConfig = prev.llmConfig || {
-        selectedModel: 'gemini-3.8-flash',
+        selectedModel: 'gemini-4-hydrogen',
         temperature: 0.6,
         systemPersona: 'Market Veteran',
         customGrounding: '',
@@ -1580,7 +1588,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const underlierName = parts[0];
             const underlierSymbol = underlierName === 'NIFTY' ? 'NIFTY 50' : underlierName;
             const underlier = instrumentsRef.current.find(i => i.symbol === underlierSymbol || i.symbol.startsWith(underlierName));
-            const spot = underlier ? underlier.ltp : 24325.85;
+            const spot = underlier ? underlier.ltp : 25920.00;
             const strikeStep = (underlierName === 'BANKNIFTY' || underlierName === 'SENSEX' || underlierName === 'FINNIFTY') ? 100 : 50;
             const distance = strike - spot;
             
@@ -1603,16 +1611,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     }
+
+    if (!Number.isFinite(orderData.quantity) || orderData.quantity <= 0) {
+      return { success: false, message: 'Quantity must be a positive whole number.' };
+    }
+    if (!Number.isFinite(executionPrice) || executionPrice <= 0) {
+      return { success: false, message: 'Order price must be a valid positive number.' };
+    }
+    if (orderData.type === 'Stop-Loss' && (!Number.isFinite(orderData.triggerPrice) || (orderData.triggerPrice ?? 0) <= 0)) {
+      return { success: false, message: 'Stop-Loss orders require a valid positive trigger price.' };
+    }
+    if (orderData.stopLoss !== undefined && (!Number.isFinite(orderData.stopLoss) || orderData.stopLoss <= 0)) {
+      return { success: false, message: 'Stop-Loss price must be a valid positive number.' };
+    }
+    if (orderData.target !== undefined && (!Number.isFinite(orderData.target) || orderData.target <= 0)) {
+      return { success: false, message: 'Target price must be a valid positive number.' };
+    }
+
     const orderCost = executionPrice * orderData.quantity;
 
     // Pre-trade risk validation
-    const currentBalance = userRef.current?.virtualBalance || 100000;
+    const currentBalance = userRef.current?.virtualBalance ?? 0;
     if (orderCost > currentBalance && orderData.direction === 'Buy') {
       return { success: false, message: `Insufficient Balance. Required: ₹${orderCost.toLocaleString('en-IN')}, Available: ₹${currentBalance.toLocaleString('en-IN')}` };
-    }
-
-    if (orderData.quantity <= 0) {
-      return { success: false, message: 'Quantity must be greater than zero.' };
     }
 
     // 1% Risk Size Warning Check
@@ -1751,8 +1772,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pushNotification('Journal Saved', `Excellent discipline! Entry logged for ${entryData.symbol}.`, 'xp');
     addXP(100); // Massive XP for maintaining journal
 
-    // Check journal challenge reward
-    const journalChallenge = challenges.find(ch => ch.category === 'Journal' && !ch.isCompleted);
+    // Check journal challenge reward using ref to avoid stale closures
+    const journalChallenge = challengesRef.current.find(ch => ch.category === 'Journal' && !ch.isCompleted);
     let rewardXP = 0;
     if (journalChallenge && journalChallenge.progress + 1 >= journalChallenge.target) {
       rewardXP = journalChallenge.xpReward;
@@ -1864,8 +1885,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setClosedHistory(prev => [closedPos, ...prev].slice(0, 100));
 
-    // Challenge check
-    const tradeChallenge = challenges.find(ch => ch.category === 'Trade' && !ch.isCompleted);
+    // Challenge check using ref to avoid stale closures
+    const tradeChallenge = challengesRef.current.find(ch => ch.category === 'Trade' && !ch.isCompleted);
     let tradeChallengeXP = 0;
     if (tradeChallenge && tradeChallenge.progress + 1 >= tradeChallenge.target) {
       tradeChallengeXP = tradeChallenge.xpReward;
@@ -1926,8 +1947,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             quantity: closedPos.quantity,
             closedTimestamp: closedPos.closedTimestamp,
             additionalNotes: "Completely automated AI Journaling ledger entry.",
-            llmConfig: user?.llmConfig,
-            cognitiveRules: cognitiveRules
+            llmConfig: userRef.current?.llmConfig,
+            cognitiveRules: cognitiveRulesRef.current
           })
         });
 
@@ -2201,8 +2222,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 finalBalance: Number(cap.toFixed(2)),
                 equityCurve: eqCurve,
                 testedSymbol: targetSymbol,
-                isRealMarketData: true,
-                dataFeedSource: `Calibrated Historical Market Engine (${targetSymbol})`,
+                isRealMarketData: false,
+                dataFeedSource: `Simulated Strategy Fallback (${targetSymbol})`,
                 aiOptimization: {
                   suggestedStopLoss: suggestedSl,
                   suggestedTakeProfit: suggestedTp,

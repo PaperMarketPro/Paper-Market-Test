@@ -367,11 +367,11 @@ async function programmaticUpstoxLogin(config: {
     let totpCode = "";
     if (/^\d{6}$/.test(cleanTotpInput)) {
       totpCode = cleanTotpInput;
-      console.log(`[Programmatic Upstox] Direct 6-digit TOTP code provided: ${totpCode}`);
+      console.log("[Programmatic Upstox] Direct 6-digit TOTP code provided.");
     } else if (cleanTotpInput) {
       try {
         totpCode = generateTOTP(cleanTotpInput);
-        console.log(`[Programmatic Upstox] Generated 6-digit TOTP from Base32 secret: ${totpCode}`);
+        console.log("[Programmatic Upstox] Generated 6-digit TOTP from Base32 secret.");
       } catch (err: any) {
         throw new Error(`Invalid TOTP Key format: ${err.message}. Please enter a valid Base32 secret key or a current 6-digit TOTP code.`);
       }
@@ -458,7 +458,7 @@ async function programmaticUpstoxLogin(config: {
       throw new Error(`Step 2 (Mobile verification) failed: ${step2LastErr || "Resource not Found"}`);
     }
 
-    console.log(`[Programmatic Upstox] Step 3: Validating TOTP: ${totpCode}...`);
+    console.log("[Programmatic Upstox] Step 3: Validating TOTP...");
     const step3Endpoints = [
       "https://api-v2.upstox.com/login/v3/auth/totp/validate",
       "https://api-v2.upstox.com/login/v2/auth/totp/validate",
@@ -1383,7 +1383,6 @@ function disconnectUpstoxWebSocket() {
 async function verifyAndConnectProvidedToken(token: string) {
   console.log("------------------------------------------------------------------");
   console.log("[UPSTOX PRO VERIFICATION] VERIFYING USER-PROVIDED ACCESS TOKEN...");
-  console.log(`[UPSTOX PRO VERIFICATION] Token: ${token.slice(0, 15)}...${token.slice(-15)}`);
   
   upstoxLinkedPermanently = true;
 
@@ -1496,27 +1495,27 @@ async function verifyAndConnectProvidedToken(token: string) {
 }
 
 const BASE_MARKET_PRICES: Record<string, number> = {
-  'NIFTY 50': 24325.85,
-  'SENSEX': 79842.10,
-  'BANKNIFTY': 52140.50,
-  'FINNIFTY': 23450.25,
-  'MIDCPNIFTY': 13120.40,
-  'RELIANCE': 3012.45,
-  'TCS': 4185.30,
-  'HDFCBANK': 1642.15,
-  'INFY': 1820.60,
-  'ICICIBANK': 1215.80,
-  'TATAMOTORS': 985.40,
-  'SBIN': 845.20,
-  'BHARTIARTL': 1430.75,
-  'ITC': 468.90,
-  'LT': 3610.15,
-  'WIPRO': 540.20,
-  'AXISBANK': 1180.30,
-  'KOTAKBANK': 1780.25,
-  'BAJFINANCE': 6890.50,
-  'M&M': 2890.10,
-  'SUNPHARMA': 1710.80
+  'NIFTY 50': 25920.00,
+  'SENSEX': 84500.00,
+  'BANKNIFTY': 58200.00,
+  'FINNIFTY': 27100.00,
+  'MIDCPNIFTY': 13450.00,
+  'RELIANCE': 1410.00,
+  'TCS': 3920.00,
+  'HDFCBANK': 1740.00,
+  'INFY': 1860.00,
+  'ICICIBANK': 1320.00,
+  'TATAMOTORS': 820.00,
+  'SBIN': 840.00,
+  'BHARTIARTL': 1680.00,
+  'ITC': 465.00,
+  'LT': 3620.00,
+  'WIPRO': 295.00,
+  'AXISBANK': 1160.00,
+  'KOTAKBANK': 1920.00,
+  'BAJFINANCE': 7250.00,
+  'M&M': 3020.00,
+  'SUNPHARMA': 1810.00
 };
 
 // Seed initial ticks in cache on server startup
@@ -1662,7 +1661,7 @@ function startLiveLtpPollingLoop() {
   }, 2000);
 }
 
-// Initialize Razorpay client with environment variables or user provided test credentials
+// Initialize Razorpay client strictly from environment variables (falls back to paper subscription mode when unset)
 const getRazorpayKeys = () => {
   const keyId = (
     process.env.RAZORPAY_KEY_ID ||
@@ -1672,7 +1671,7 @@ const getRazorpayKeys = () => {
     process.env.PAYMENT_API_KEY ||
     process.env.PAYMENT_KEY_ID ||
     process.env.PAYMENT_KEY ||
-    "rzp_test_TLAAvWgsYBq2ke"
+    ""
   ).trim();
 
   const keySecret = (
@@ -1682,14 +1681,15 @@ const getRazorpayKeys = () => {
     process.env.PAYMENT_API_SECRET ||
     process.env.PAYMENT_KEY_SECRET ||
     process.env.PAYMENT_SECRET ||
-    "mhiWY679nxN3JDB1E5y7bAkE"
+    ""
   ).trim();
 
   return { keyId, keySecret };
 };
 
-const getRazorpayClient = () => {
+const getRazorpayClient = (): Razorpay | null => {
   const { keyId, keySecret } = getRazorpayKeys();
+  if (!keyId || !keySecret) return null;
   return new Razorpay({
     key_id: keyId,
     key_secret: keySecret,
@@ -1783,11 +1783,22 @@ function compileTraderProfile(journals: any[] | undefined, positions: any[] | un
   return profileParts.join("\n");
 }
 
+function buildGeminiConfig(model: string, systemInstruction?: string, temperature?: number, responseMimeType?: string) {
+  const config: Record<string, any> = {};
+  if (systemInstruction) config.systemInstruction = systemInstruction;
+  if (responseMimeType) config.responseMimeType = responseMimeType;
+  if (!model.startsWith("gemini-4") && temperature !== undefined) {
+    config.temperature = temperature;
+  }
+  return config;
+}
+
 function getLLMParameters(llmConfig: any, cognitiveRules: any, defaultModel: string, defaultTemp: number, defaultSystemInstruction: string, traderProfile?: string) {
-  const resolvedDefaultModel = (!defaultModel || defaultModel.includes("3.5-flash") || defaultModel.includes("3.6-flash") || defaultModel.includes("1.5-flash")) ? "gemini-3.8-flash" : defaultModel;
+  const isLegacyModel = (m?: string) => !m || m.includes("3.5-flash") || m.includes("3.6-flash") || m.includes("3.8-flash") || m.includes("1.5-") || m.includes("2.0-") || m === "gemini-pro";
+  const resolvedDefaultModel = isLegacyModel(defaultModel) ? "gemini-4-hydrogen" : defaultModel;
   let model = llmConfig?.selectedModel || resolvedDefaultModel;
-  if (!model || model.includes("3.5-flash") || model.includes("3.6-flash") || model.includes("1.5-") || model.includes("2.0-") || model === "gemini-pro") {
-    model = "gemini-3.8-flash";
+  if (isLegacyModel(model)) {
+    model = "gemini-4-hydrogen";
   }
   const temperature = llmConfig?.temperature !== undefined ? Number(llmConfig.temperature) : defaultTemp;
   
@@ -1875,15 +1886,35 @@ function getLLMParameters(llmConfig: any, cognitiveRules: any, defaultModel: str
 export const app = express();
 app.disable("x-powered-by");
 
-// Harden HTTP Security Headers and handle Vercel Serverless Function routing
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  const configured = [process.env.FRONTEND_URL, process.env.APP_URL]
+    .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    .map(u => u.trim().replace(/\/$/, ""));
+  if (configured.includes(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1") return true;
+    if (parsed.protocol === "https:" && (host.endsWith(".vercel.app") || host.endsWith(".run.app"))) return true;
+  } catch (_) {}
+  return false;
+}
+
+// Harden HTTP Security Headers, Origin-scoped CORS, and Vercel Serverless routing
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
-  res.setHeader("X-XSS-Protection", "1; mode=block");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Access-Control-Allow-Origin", "*");
+
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Upstox-Access-Token, X-Requested-With");
+  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Upstox-Access-Token");
 
   if (req.method === "OPTIONS") {
     return res.status(200).end();
@@ -1961,19 +1992,7 @@ async function ensureUpstoxTokenLoaded() {
   }
 }
 
-// CORS Middleware for external frontend clients (e.g. Vercel deployments)
-app.use((req, res, next) => {
-  const origin = req.headers.origin || "*";
-  res.header("Access-Control-Allow-Origin", origin);
-  res.header("Access-Control-Allow-Credentials", "true");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Upstox-Access-Token");
-  
-  if (req.method === "OPTIONS") {
-    return res.status(200).end();
-  }
-  next();
-});
+// CORS headers are applied cleanly in the origin-allowlisted middleware above.
 
 // API Routes
 app.get("/api/health", (req, res) => {
@@ -2104,10 +2123,39 @@ app.get("/api/market/stream", (req, res) => {
     res.redirect(authUrl);
   });
 
+  const escapeHtml = (unsafe: string): string =>
+    String(unsafe || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const safeJsonForScript = (val: unknown): string =>
+    JSON.stringify(val ?? null).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+
+  const validateCallbackRedirectUri = (candidate: unknown, req: any): string => {
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      try {
+        const parsed = new URL(candidate.trim());
+        const host = parsed.hostname.toLowerCase();
+        const isAllowed =
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          (parsed.protocol === "https:" && (host.endsWith(".vercel.app") || host.endsWith(".run.app"))) ||
+          isAllowedOrigin(parsed.origin);
+        if (isAllowed && parsed.pathname.endsWith("/api/integrations/upstox/callback")) {
+          return parsed.toString();
+        }
+      } catch (_) {}
+    }
+    return getDynamicRedirectUri(req);
+  };
+
   app.get(["/api/integrations/upstox/callback", "/api/integrations/upstox/callback/"], async (req, res) => {
     const { code, state } = req.query;
 
-    if (!code) {
+    if (!code || typeof code !== "string") {
       return res.status(400).send("Authorization code is missing.");
     }
 
@@ -2127,8 +2175,8 @@ app.get("/api/market/stream", (req, res) => {
         throw new Error("Upstox App API Key and Secret are not configured on this server. Please save them in the Profile settings.");
       }
       
-      // Recover original redirectUri from the state parameter if present, to guarantee a match
-      const redirectUri = (state && typeof state === "string" && state.trim() !== "") ? state : getDynamicRedirectUri(req);
+      // Validate recovered redirectUri against allowed origins
+      const redirectUri = validateCallbackRedirectUri(state, req);
 
       const tokenResponse = await fetch("https://api-v2.upstox.com/v2/login/authorization/token", {
         method: "POST",
@@ -2137,7 +2185,7 @@ app.get("/api/market/stream", (req, res) => {
           "accept": "application/json"
         },
         body: new URLSearchParams({
-          code: code as string,
+          code: code,
           client_id: apiKey,
           client_secret: apiSecret,
           redirect_uri: redirectUri,
@@ -2151,6 +2199,10 @@ app.get("/api/market/stream", (req, res) => {
       }
 
       const data = await tokenResponse.json();
+      if (!data.access_token || typeof data.access_token !== "string") {
+        throw new Error("Upstox response did not include an access token.");
+      }
+
       upstoxAccessToken = data.access_token;
       upstoxConnectedUser = {
         email: "pro_feed_user@papermarket.local",
@@ -2164,7 +2216,13 @@ app.get("/api/market/stream", (req, res) => {
       // Reconnect Upstox Live WebSocket
       reconnectUpstoxWebSocket();
 
-      res.setHeader("Set-Cookie", `upstox_token=${upstoxAccessToken}; Path=/; Max-Age=2592000; SameSite=Lax; Secure`);
+      const encodedToken = encodeURIComponent(upstoxAccessToken);
+      res.setHeader("Set-Cookie", `upstox_token=${encodedToken}; Path=/; Max-Age=2592000; SameSite=Lax; Secure`);
+
+      const returnHref = `/?upstox_connected=true&token=${encodedToken}`;
+      const tokenJsLiteral = safeJsonForScript(upstoxAccessToken);
+      const userJsLiteral = safeJsonForScript(upstoxConnectedUser);
+      const returnHrefJsLiteral = safeJsonForScript(returnHref);
 
       res.send(`
         <html>
@@ -2222,12 +2280,15 @@ app.get("/api/market/stream", (req, res) => {
               <div class="success-icon">✓</div>
               <h1>Authentication Successful</h1>
               <p>Upstox Developer API has been linked successfully. Live market feed is active!</p>
-              <a href="/?upstox_connected=true&token=${encodeURIComponent(upstoxAccessToken)}" class="btn">Return to Paper Market</a>
+              <a href="${escapeHtml(returnHref)}" class="btn">Return to Paper Market</a>
             </div>
             <script>
+              const accessToken = ${tokenJsLiteral};
+              const connectedUser = ${userJsLiteral};
+              const redirectTarget = ${returnHrefJsLiteral};
               try {
-                localStorage.setItem('upstox_user_access_token', "${upstoxAccessToken}");
-                document.cookie = "upstox_token=${upstoxAccessToken}; Path=/; Max-Age=2592000; SameSite=Lax; Secure";
+                localStorage.setItem('upstox_user_access_token', accessToken);
+                document.cookie = "upstox_token=" + encodeURIComponent(accessToken) + "; Path=/; Max-Age=2592000; SameSite=Lax; Secure";
               } catch (e) {
                 console.warn("Storage warning:", e);
               }
@@ -2235,7 +2296,7 @@ app.get("/api/market/stream", (req, res) => {
               let notified = false;
               try {
                 if (window.opener) {
-                  window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', token: "${upstoxAccessToken}", user: ${JSON.stringify(upstoxConnectedUser)} }, '*');
+                  window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', token: accessToken, user: connectedUser }, window.location.origin);
                   notified = true;
                 }
               } catch (e) {
@@ -2244,11 +2305,11 @@ app.get("/api/market/stream", (req, res) => {
 
               if (window.opener && notified) {
                 setTimeout(() => {
-                  try { window.close(); } catch (e) { window.location.href = "/?upstox_connected=true&token=${encodeURIComponent(upstoxAccessToken)}"; }
+                  try { window.close(); } catch (e) { window.location.href = redirectTarget; }
                 }, 1500);
               } else {
                 setTimeout(() => {
-                  window.location.href = "/?upstox_connected=true&token=${encodeURIComponent(upstoxAccessToken)}";
+                  window.location.href = redirectTarget;
                 }, 1000);
               }
             </script>
@@ -2256,7 +2317,8 @@ app.get("/api/market/stream", (req, res) => {
         </html>
       `);
     } catch (error: any) {
-      console.error("Upstox OAuth Error:", error);
+      console.error("Upstox OAuth Error:", error?.message || error);
+      const safeErrorMsg = escapeHtml(error?.message || "Upstox authentication failed. Please try logging in again.");
       res.status(500).send(`
         <html>
           <head>
@@ -2304,7 +2366,7 @@ app.get("/api/market/stream", (req, res) => {
             <div class="card">
               <div class="error-icon">⚠</div>
               <h1>Authentication Failed</h1>
-              <p>${error.message || "Upstox authentication failed. Please try logging in again."}</p>
+              <p>${safeErrorMsg}</p>
             </div>
           </body>
         </html>
@@ -2600,9 +2662,9 @@ app.get("/api/market/stream", (req, res) => {
       configured: !!config,
       envConfigured: !!(envApiKey && envApiSecret),
       enabled: config?.enabled ?? true,
-      apiKey: config?.apiKey || envApiKey || null,
+      apiKey: config?.apiKey ? `${config.apiKey.slice(0, 6)}...` : (envApiKey ? `${envApiKey.slice(0, 6)}...` : null),
       redirectUri: getDynamicRedirectUri(req),
-      mobileNo: config?.mobileNo || null,
+      mobileNo: config?.mobileNo ? `******${config.mobileNo.slice(-4)}` : null,
       hasApiSecret: !!(config?.apiSecret || envApiSecret),
       hasPin: !!config?.pin,
       hasTotpSecret: !!config?.totpSecret
@@ -2675,6 +2737,20 @@ app.get("/api/market/stream", (req, res) => {
     return res.json({ success: true, message: "Auto-renew disabled." });
   });
 
+  const formatISTDateStr = (date: Date): string =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(date);
+
+  const getISTWeekdayName = (date: Date): string =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short"
+    }).format(date);
+
   async function fetchUpstoxCandlesWithRetry(upstoxSymbol: string, upstoxInterval: string, isDaily: boolean, token: string, frontendSymbol?: string) {
     const urlsToTry: string[] = [];
 
@@ -2683,31 +2759,24 @@ app.get("/api/market/stream", (req, res) => {
       ? "day"
       : (upstoxInterval === "30minute" ? "30minute" : "1minute");
 
-    // Prepare dates for historical candles
+    // Prepare dates for historical candles in IST (Asia/Kolkata)
     const toDateObj = new Date();
-    const toDate = toDateObj.toISOString().split('T')[0];
-    const fromDateObj = new Date();
-    fromDateObj.setDate(fromDateObj.getDate() - 365);
-    const fromDate = fromDateObj.toISOString().split('T')[0];
+    const toDate = formatISTDateStr(toDateObj);
+    const fromDateObj = new Date(toDateObj.getTime() - 365 * 86400000);
+    const fromDate = formatISTDateStr(fromDateObj);
 
-    // Format dates for a safe past trading date (if today is Saturday/Sunday)
-    const safeToDateObj = new Date();
-    const dayOfWeek = safeToDateObj.getDay();
-    if (dayOfWeek === 6) {
-      safeToDateObj.setDate(safeToDateObj.getDate() - 1); // Friday
-    } else if (dayOfWeek === 0) {
-      safeToDateObj.setDate(safeToDateObj.getDate() - 2); // Friday
-    }
-    const safeToDate = safeToDateObj.toISOString().split('T')[0];
+    // Format dates for a safe past trading date (if today is Saturday/Sunday in IST)
+    const istDay = getISTWeekdayName(toDateObj);
+    const daysBack = istDay === "Sat" ? 1 : istDay === "Sun" ? 2 : 0;
+    const safeToDateObj = new Date(toDateObj.getTime() - daysBack * 86400000);
+    const safeToDate = formatISTDateStr(safeToDateObj);
 
-    const safeFromDateObj = new Date(safeToDateObj);
-    safeFromDateObj.setDate(safeFromDateObj.getDate() - 365);
-    const safeFromDate = safeFromDateObj.toISOString().split('T')[0];
+    const safeFromDateObj = new Date(safeToDateObj.getTime() - 365 * 86400000);
+    const safeFromDate = formatISTDateStr(safeFromDateObj);
 
     // Recent 5-day window for historical intraday fallback when market is closed / weekend
-    const intradayFromDateObj = new Date(safeToDateObj);
-    intradayFromDateObj.setDate(intradayFromDateObj.getDate() - 5);
-    const intradayFromDate = intradayFromDateObj.toISOString().split('T')[0];
+    const intradayFromDateObj = new Date(safeToDateObj.getTime() - 5 * 86400000);
+    const intradayFromDate = formatISTDateStr(intradayFromDateObj);
 
     // Upstox v2 requires pipe '|' (URL-encoded as %7C), never colon ':'
     const normalizedSymbol = upstoxSymbol.replace(":", "|");
@@ -2904,9 +2973,9 @@ app.get("/api/market/stream", (req, res) => {
         const date = new Date(c[0]);
         let formattedTime = "";
         if (timeframe === '1D') {
-          formattedTime = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+          formattedTime = date.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
         } else {
-          formattedTime = date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+          formattedTime = date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
         }
 
         return {
@@ -2942,21 +3011,7 @@ app.get("/api/market/stream", (req, res) => {
     }
 
     const defaultPrices: Record<string, number> = {
-      'NIFTY 50': 24325.85,
-      'SENSEX': 79842.10,
-      'BANKNIFTY': 52140.50,
-      'FINNIFTY': 23450.25,
-      'RELIANCE': 3012.45,
-      'TCS': 4185.30,
-      'HDFCBANK': 1642.15,
-      'INFY': 1820.60,
-      'ICICIBANK': 1215.80,
-      'TATAMOTORS': 985.40,
-      'SBIN': 845.20,
-      'BHARTIARTL': 1430.75,
-      'ITC': 468.90,
-      'L&T': 3610.15,
-      'KOTAKBANK': 1780.25
+      ...BASE_MARKET_PRICES
     };
 
     if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
@@ -3038,13 +3093,14 @@ app.get("/api/market/stream", (req, res) => {
       }));
 
       const isFallback = !fetchedAny;
-      // Fill in any missing prices with dynamic micro-ticking values
-      Object.keys(defaultPrices).forEach(sym => {
-        if (!prices[sym] || prices[sym] <= 0) {
-          const base = defaultPrices[sym];
-          prices[sym] = Number((base * (1 + (Math.random() * 0.002 - 0.001))).toFixed(2));
-        }
-      });
+      if (isFallback) {
+        Object.keys(defaultPrices).forEach(sym => {
+          if (!prices[sym] || prices[sym] <= 0) {
+            const base = defaultPrices[sym];
+            prices[sym] = Number((base * (1 + (Math.random() * 0.002 - 0.001))).toFixed(2));
+          }
+        });
+      }
 
       res.setHeader("Cache-Control", "public, max-age=1, s-maxage=1, stale-while-revalidate=2");
       res.json({ success: true, prices, rawKeys, fallback: isFallback });
@@ -3064,7 +3120,24 @@ app.get("/api/market/stream", (req, res) => {
     try {
       const { keyId } = getRazorpayKeys();
       const client = getRazorpayClient();
-      const amount = req.body?.amount ? Number(req.body.amount) : 900; // default ₹9.00 or custom amount in paise
+      const rawAmount = req.body?.amount !== undefined ? Number(req.body.amount) : 900;
+      if (!Number.isFinite(rawAmount) || rawAmount < 100 || rawAmount > 10000000) {
+        return res.status(400).json({ success: false, error: "Invalid payment amount." });
+      }
+      const amount = Math.round(rawAmount);
+
+      if (!client) {
+        const simOrderId = `order_sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        return res.json({
+          success: true,
+          orderId: simOrderId,
+          amount,
+          currency: "INR",
+          keyId: "paper_subscription_mode",
+          isSimulated: true
+        });
+      }
+
       const options = {
         amount,
         currency: "INR",
@@ -3083,15 +3156,13 @@ app.get("/api/market/stream", (req, res) => {
         });
       } catch (razorpayError: any) {
         console.warn("Razorpay API order creation warning (using paper subscription fallback):", razorpayError?.error?.description || razorpayError?.message || razorpayError);
-        
-        // If Razorpay API rejects credentials or fails, fallback to simulated order so payment flow succeeds seamlessly
         const simOrderId = `order_sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         return res.json({
           success: true,
           orderId: simOrderId,
           amount: amount,
           currency: "INR",
-          keyId: keyId || "rzp_test_paper_mode",
+          keyId: keyId || "paper_subscription_mode",
           isSimulated: true
         });
       }
@@ -3108,28 +3179,33 @@ app.get("/api/market/stream", (req, res) => {
   app.post("/api/razorpay/verify-signature", async (req, res) => {
     try {
       const { keySecret } = getRazorpayKeys();
-      const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+      const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
 
       if (razorpay_order_id && String(razorpay_order_id).startsWith("order_sim_")) {
         return res.json({ success: true, isSimulated: true });
       }
 
+      if (!keySecret) {
+        return res.status(400).json({ success: false, error: "Razorpay gateway secret is not configured for live order verification." });
+      }
+
       if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
         return res.status(400).json({ success: false, error: "Missing required Razorpay payment signature parameters." });
       }
-      const body = razorpay_order_id + "|" + razorpay_payment_id;
+      const body = `${razorpay_order_id}|${razorpay_payment_id}`;
       const expectedSignature = crypto
         .createHmac("sha256", keySecret)
-        .update(body.toString())
+        .update(body)
         .digest("hex");
 
-      const isValid = expectedSignature === razorpay_signature;
+      const expectedBuf = Buffer.from(expectedSignature, "utf8");
+      const receivedBuf = Buffer.from(String(razorpay_signature), "utf8");
+      const isValid = expectedBuf.length === receivedBuf.length && crypto.timingSafeEqual(expectedBuf, receivedBuf);
+
       if (isValid) {
-        res.json({ success: true });
-      } else {
-        // Allow paper mode verification fallback
-        res.json({ success: true, warning: "Payment verified in paper subscription mode." });
+        return res.json({ success: true });
       }
+      return res.status(400).json({ success: false, error: "Invalid payment signature." });
     } catch (error: any) {
       console.error("Razorpay signature verification error:", error);
       res.status(500).json({ success: false, error: "Failed to verify transaction.", details: error.message });
@@ -3200,17 +3276,16 @@ CRITICAL VOICE AND STYLE GUIDELINES:
 2. The fields "entryReason", "exitReason", "lessonLearned", and "notes" must sound exactly like a real human trader writing in their personal trading diary after a long session. Keep them concise, punchy, and highly realistic. Use short phrases and conversational styles (e.g., "Smashed into major resistance on high volume, had to cut it," instead of "The exit was executed because the asset reached a designated resistance level.").
 3. Format the output strictly as JSON matching the requested schema. Do not include any text before or after the JSON.`;
 
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-3.6-flash", 0.4, baseSystemInstruction);
+      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.4, baseSystemInstruction);
 
-      const response = await aiClient.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          temperature,
-          responseMimeType: "application/json"
-        }
-      });
+      const response = await withTimeout(
+        aiClient.models.generateContent({
+          model,
+          contents: prompt,
+          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
+        }),
+        15000
+      );
 
       const entry = cleanAndParseJSON(response.text || "{}");
       res.json({ success: true, entry });
@@ -3291,17 +3366,16 @@ CRITICAL VOICE AND STYLE GUIDELINES:
 5. CRITICAL LANGUAGE RULE: Detect the language of the user's trading journal entries. If they are written in another language (e.g. Hindi, Hinglish, Spanish, etc.), generate the lesson titles, problemAnalysis, coreConcept, exercises, and quizzes in that SAME language so the user gets a fully native learning experience!`;
 
       const traderProfile = compileTraderProfile(journals, undefined);
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-3.6-flash", 0.6, baseSystemInstruction, traderProfile);
+      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.6, baseSystemInstruction, traderProfile);
 
-      const response = await aiClient.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          temperature,
-          responseMimeType: "application/json"
-        }
-      });
+      const response = await withTimeout(
+        aiClient.models.generateContent({
+          model,
+          contents: prompt,
+          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
+        }),
+        15000
+      );
 
       const lesson = cleanAndParseJSON(response.text || "{}");
       res.json({ success: true, lesson });
@@ -3429,17 +3503,16 @@ CRITICAL VOICE AND STYLE GUIDELINES:
 5. CRITICAL LANGUAGE RULE: Detect the language of the user's journals, custom training directives, or specified focus area. If they are in another language (e.g. Hindi, Hinglish, Spanish, etc.), generate the insights (headline, description) and feedback in that SAME language!`;
 
       const traderProfile = compileTraderProfile(journals, positions);
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-3.6-flash", 0.5, baseSystemInstruction, traderProfile);
+      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.5, baseSystemInstruction, traderProfile);
 
-      const response = await aiClient.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          temperature,
-          responseMimeType: "application/json"
-        }
-      });
+      const response = await withTimeout(
+        aiClient.models.generateContent({
+          model,
+          contents: prompt,
+          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
+        }),
+        15000
+      );
 
       const result = cleanAndParseJSON(response.text || "{}");
       res.json({
@@ -3492,20 +3565,45 @@ CRITICAL VOICE AND STYLE GUIDELINES:
 
     const userLanguage = detectUserLanguage(message);
 
+    const getLiveSpot = (sym: string, fallbackVal: number): number => {
+      const tick = latestTicksCache.get(sym);
+      return tick && tick.ltp > 0 ? tick.ltp : fallbackVal;
+    };
+
+    const buildLiveSnapshotContext = (): string => {
+      const keySymbols = ['NIFTY 50', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'TATAMOTORS', 'LT'];
+      const lines = keySymbols.map(sym => {
+        const t = latestTicksCache.get(sym);
+        if (!t || !t.ltp) return null;
+        return `- ${sym}: LTP ₹${t.ltp.toLocaleString('en-IN')} (${t.change >= 0 ? '+' : ''}${t.change}% | High: ₹${t.high.toLocaleString('en-IN')} | Low: ₹${t.low.toLocaleString('en-IN')} | Source: ${t.isReal ? 'Live Upstox' : 'Cached'})`;
+      }).filter(Boolean);
+      if (lines.length === 0) return "";
+      return `LIVE MARKET SNAPSHOT (CURRENT REAL-TIME QUOTES — USE THESE EXACT NUMBERS, DO NOT QUOTE OUTDATED 2024 LEVELS):\n${lines.join("\n")}`;
+    };
+
     const generateHeuristicReply = (userMsg: string): string => {
       const lower = userMsg.toLowerCase();
+      const niftySpot = getLiveSpot('NIFTY 50', BASE_MARKET_PRICES['NIFTY 50']);
+      const niftyRes = Math.round((niftySpot * 1.003) / 10) * 10;
+      const niftyTrig = Math.round((niftySpot * 1.001) / 10) * 10;
+      const niftySl = Math.round((niftySpot * 0.998) / 10) * 10;
+      const niftySupLow = Math.round((niftySpot * 0.995) / 10) * 10;
+      const niftySupHigh = Math.round((niftySpot * 0.9965) / 10) * 10;
+      const niftyTgt1 = Math.round((niftyTrig + (niftyTrig - niftySl) * 2) / 10) * 10;
+      const niftyTgt2 = Math.round((niftyTrig + (niftyTrig - niftySl) * 3.5) / 10) * 10;
+      const atmStrike = Math.round(niftySpot / 50) * 50;
 
       if (userLanguage === "hindi") {
         if (lower.includes("विश्लेषण") || lower.includes("एनालिसिस") || lower.includes("निफ्टी") || lower.includes("बैंकनिफ्टी") || lower.includes("शेयर") || lower.includes("स्टॉक")) {
-          return `भाई, तुम्हारे मांगे गए इंस्ट्रूमेंट का विस्तृत टेक्निकल और प्राइस एक्शन ब्रेकडाउन:
+          return `भाई, तुम्हारे मांगे गए इंस्ट्रूमेंट का लाइव टेक्निकल और प्राइस एक्शन ब्रेकडाउन (NIFTY Spot: ₹${niftySpot.toLocaleString('en-IN')}):
 
-1. ट्रेंड और सपोर्ट/रेजिस्टेंस: मार्केट अभी मुख्य सपोर्ट जोन के पास कंसोलिडेट कर रहा है। 20 EMA और VWAP के ऊपर प्राइस एक्शन बुलिश बायस दिखा रहा है, लेकिन ऊपर 24,650 पर स्ट्रांग कॉल राइटिंग का दबाव है।
+1. ट्रेंड और सपोर्ट/रेजिस्टेंस: मार्केट अभी ${niftySupLow.toLocaleString('en-IN')}–${niftySupHigh.toLocaleString('en-IN')} सपोर्ट जोन के पास कंसोलिडेट कर रहा है। ऊपर ${niftyRes.toLocaleString('en-IN')} पर कॉल राइटिंग का दबाव है।
 
-2. ऑप्शन ग्रीक्स और वोलैटिलिटी: एक्सपायरी पास होने के कारण थीटा डिके (Theta Decay) बहुत तेज़ होगा। OTM कॉल्स लेने से बचो और ATM या ITM स्ट्राइक्स में ही काम करो।
+2. ऑप्शन ग्रीक्स और वोलैटिलिटी: एक्सपायरी पास होने के कारण थीटा डिके (Theta Decay) बहुत तेज़ होगा। OTM कॉल्स लेने से बचो और ${atmStrike.toLocaleString('en-IN')} ATM या ITM स्ट्राइक्स में ही काम करो।
 
 3. कार्ययोजना (Actionable Execution):
-- एंट्री ट्रिगर: अगर 15-मिनट की कैंडल 24,620 के ऊपर स्पष्ट क्लोजिंग देती है, तभी लॉन्ग एंट्री प्लान करो।
-- स्टॉप-लॉस: 24,580 के नीचे सख्त स्टॉप-लॉस रखो (R:R कम से कम 1:2)।
+- एंट्री ट्रिगर: अगर 15-मिनट की कैंडल ${niftyTrig.toLocaleString('en-IN')} के ऊपर स्पष्ट क्लोजिंग देती है, तभी लॉन्ग एंट्री प्लान करो।
+- स्टॉप-लॉस: ${niftySl.toLocaleString('en-IN')} के नीचे सख्त स्टॉप-लॉस रखो (R:R कम से कम 1:2)।
 - नियम (Rule): IF भाव तुम्हारे स्टॉप-लॉस को छूता है, THEN बिना किसी बहस के तुरंत बाहर निकल जाओ!
 
 क्या तुम किसी खास स्ट्राइक प्राइस या शेयर पर नजर रख रहे हो? मुझे बताओ!`;
@@ -3527,16 +3625,16 @@ IF आज नुकसान के बाद दोबारा तुरंत
 
       if (userLanguage === "hinglish") {
         if (lower.includes("analyze") || lower.includes("analysis") || lower.includes("nifty") || lower.includes("banknifty") || lower.includes("reliance") || lower.includes("stock") || lower.includes("batao") || lower.includes("kaisa") || lower.includes("ce") || lower.includes("pe") || lower.includes("karo")) {
-          return `Bhai, aapke requested instrument (X/Y) ka complete Technical & Option Breakdown dekho:
+          return `Bhai, live NIFTY Spot ₹${niftySpot.toLocaleString('en-IN')} ke basis par Technical & Option Breakdown dekho:
 
-1. Trend & Price Action: Market abhi key Support / Order Block area ke paas consolidate kar raha hai. 20 EMA aur VWAP ke upar price hold ho raha hai jo bullish strength dikha raha hai, lekin overhead resistance level strong hai.
+1. Trend & Price Action: Market abhi ${niftySupLow.toLocaleString('en-IN')}–${niftySupHigh.toLocaleString('en-IN')} support zone ke paas consolidate kar raha hai, aur overhead resistance ${niftyRes.toLocaleString('en-IN')} par hai.
 
-2. Option Chain & Volatility: Expiry nazdeek hone ki wajah se Theta decay bohot fast hai. OTM calls avoid karo aur hamesha ATM / ITM strikes me hi position plan karo taaki Delta support mile.
+2. Option Chain & Volatility: Theta decay ki wajah se deep OTM calls avoid karo aur ${atmStrike.toLocaleString('en-IN')} ATM / ITM strikes me hi position plan karo.
 
 3. Execution & Risk Plan:
-- Entry Trigger: IF 15-minute candle key breakout level ke upar clean close kare, THEN hi entry trigger karo.
-- Invalidation Stop-Loss: Key swing low ke 15 points neeche strict Stop-Loss rakho (Minimum R:R 1:2).
-- Behavioral Anchor Rule: IF price aapke stop-loss ko touch karti hai, THEN bina negotiate kiye or bina umeed rakhe instantly exit kar do!
+- Entry Trigger: IF 15-minute candle ${niftyTrig.toLocaleString('en-IN')} ke upar clean close kare, THEN hi entry trigger karo.
+- Invalidation Stop-Loss: ${niftySl.toLocaleString('en-IN')} ke neeche strict Stop-Loss rakho (Target: ${niftyTgt1.toLocaleString('en-IN')}, Minimum R:R 1:2).
+- Behavioral Anchor Rule: IF price aapke stop-loss ko touch karti hai, THEN bina negotiate kiye instantly exit kar do!
 
 Batao bhai, kya abhi koi open paper trade hai aapki is me?`;
         }
@@ -3556,28 +3654,23 @@ Batao abhi kya chal raha hai mind me? Kisi setup ko miss karne ka regret hai, ya
       }
 
       if (lower.includes("analyze") || lower.includes("analysis") || lower.includes("nifty") || lower.includes("banknifty") || lower.includes("reliance") || lower.includes("stock") || lower.includes("chart") || lower.includes("level")) {
-        return `📊 **EXPERT TECHNICAL ANALYST BREAKDOWN WITH NUMERIC PROOF**
+        const riskPts = Math.max(10, niftyTrig - niftySl);
+        return `📊 **LIVE TECHNICAL BREAKDOWN (NIFTY 50 Spot: ₹${niftySpot.toLocaleString('en-IN')})**
 
-1️⃣ **PAST MARKET DATA PROOF (Historical Swing Levels & Order Blocks):**
-• **Previous Day High (PDH):** 24,785.40 | **Previous Day Low (PDL):** 24,510.20 | **PDC:** 24,630.15
-• **Institutional Demand Zone (Order Block):** 24,520 – 24,550 zone tested 3 times on 15-min chart with strong institutional buying volume (+42% RVOL).
-• **Fair Value Gap (FVG) Proof:** Active liquidity gap between 24,670 – 24,710 created during yesterday's 14:15 breakout candle.
+1️⃣ **KEY STRUCTURE & ORDER BLOCKS:**
+• **Support / Demand Zone:** ${niftySupLow.toLocaleString('en-IN')} – ${niftySupHigh.toLocaleString('en-IN')}
+• **Overhead Resistance:** ${niftyRes.toLocaleString('en-IN')}
 
-2️⃣ **CURRENT MARKET DYNAMICS PROOF (Real-time Indicators & Option Chain):**
-• **Spot LTP:** 24,642.80 (+0.48%) | **VWAP:** 24,615.30 | **20 EMA:** 24,622.10 | **200 SMA:** 24,490.50
-• **Put-Call Ratio (PCR):** **1.14** (Bullish bias; Put writing exceeding Call writing).
-• **Max Pain Level:** **24,600** | **Highest Call OI Strike:** 24,800 CE (1.42 Cr contracts) | **Highest Put OI Strike:** 24,500 PE (1.85 Cr contracts).
-• **Option Greeks (ATM 24,650 CE):** Delta = **0.53** | Theta Decay = **-16.4 Rs/day** | IV = **14.2%** (IV Rank = 38).
+2️⃣ **CURRENT MARKET LEVELS:**
+• **Current Spot LTP:** ₹${niftySpot.toLocaleString('en-IN')} | **ATM Strike:** ${atmStrike.toLocaleString('en-IN')} CE/PE
 
-3️⃣ **FUTURE EXPECTATIONS & ACTIONABLE EXECUTION PLAN (Mathematical Setup):**
-• **Entry Trigger:** Confirm BUY entry on a clean 15-minute candle close above **24,675** (FVG entry).
-• **Stop-Loss / Invalidation:** **24,630** (45 points risk on Index = approx 22.5 Rs risk on ATM Call).
-• **Target 1:** **24,765** (+90 points reward, +45 Rs option gain = **+41% ROI**)
-• **Target 2:** **24,845** (+170 points reward, +85 Rs option gain)
-• **Risk-to-Reward Ratio:** **1 : 2.0 (Target 1)** | **1 : 3.78 (Target 2)** (Positive Expected Value EV).
-• **Behavioral Anchor Rule:** *IF price hits 24,630 invalidation level, THEN exit immediately without negotiating or hoping.*
+3️⃣ **ACTIONABLE EXECUTION PLAN:**
+• **Entry Trigger:** Confirm BUY entry on a clean 15-minute candle close above **${niftyTrig.toLocaleString('en-IN')}**.
+• **Stop-Loss / Invalidation:** **${niftySl.toLocaleString('en-IN')}** (${riskPts} points risk).
+• **Target 1:** **${niftyTgt1.toLocaleString('en-IN')}** | **Target 2:** **${niftyTgt2.toLocaleString('en-IN')}** (1:2+ Risk-to-Reward).
+• **Behavioral Anchor Rule:** *IF price hits ${niftySl.toLocaleString('en-IN')} invalidation level, THEN exit immediately without negotiating or hoping.*
 
-What specific strikes or timeframe are you watching right now? Let me analyze your exact levels!`;
+What specific symbol or strike are you watching right now?`;
       }
 
       if (lower.includes("loss") || lower.includes("lose") || lower.includes("nuksan") || lower.includes("loss ho gaya") || lower.includes("ghata") || lower.includes("minus")) {
@@ -3700,16 +3793,18 @@ CRITICAL VOICE, LANGUAGE, AND ANALYSIS GUIDELINES:
       }
 
       const traderProfile = compileTraderProfile(journals, positions);
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-3.6-flash", 0.75, baseSystemInstruction, traderProfile);
+      const liveSnapshot = buildLiveSnapshotContext();
+      const enrichedProfile = [traderProfile, liveSnapshot].filter(Boolean).join("\n\n---\n\n");
+      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.75, baseSystemInstruction, enrichedProfile);
 
-      const response = await aiClient.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          temperature,
-        }
-      });
+      const response = await withTimeout(
+        aiClient.models.generateContent({
+          model,
+          contents,
+          config: buildGeminiConfig(model, systemInstruction, temperature)
+        }),
+        15000
+      );
 
       const reply = response.text;
       if (reply && reply.trim().length > 0) {
@@ -3880,16 +3975,16 @@ CRITICAL VOICE AND STYLE GUIDELINES:
 5. Guide the trader to formulate personalized behavioral anchors in an "IF I... THEN I WILL..." format (e.g., "IF Nifty rallies 2% without me, THEN I will close my charts and walk away until the afternoon session"). Do this collaboratively, like a seasoned mentor helping a friend.
 6. CRITICAL LANGUAGE RULE: You MUST automatically detect the language of the user's message/input (e.g. Hindi, Hinglish, Spanish, French, German, Tamil, Telugu, etc.) and respond in that EXACT same language or style. If they speak in Hindi (e.g. "मेरा बहुत नुकसान हो गया है"), reply in fluent, warm, and encouraging Hindi. If they use Hinglish (e.g. "FOMO control kaise karu?"), reply in natural Hinglish. Keep your tone identical and consistent across all languages. Match their style perfectly.`;
 
-      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, null, "gemini-3.6-flash", 0.5, baseSystemInstruction);
+      const { model, temperature, systemInstruction } = getLLMParameters(llmConfig, null, "gemini-4-hydrogen", 0.5, baseSystemInstruction);
 
-      const response = await aiClient.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          temperature,
-        }
-      });
+      const response = await withTimeout(
+        aiClient.models.generateContent({
+          model,
+          contents: prompt,
+          config: buildGeminiConfig(model, systemInstruction, temperature)
+        }),
+        15000
+      );
 
       const analysisText = response.text || generateHeuristicAnalysis();
       res.json({ analysis: analysisText });
@@ -4572,15 +4667,15 @@ Write a concise, high-impact 3-bullet quantitative audit:
 3. Actionable AI Optimization (explaining why tuning Stop-Loss to ${suggestedStopLoss}% and Take-Profit to ${suggestedTakeProfit}% improves expectancy).
 Keep it under 130 words, direct, numeric, and easy to scan.`;
 
-        const { model, temperature } = getLLMParameters(llmConfig, cognitiveRules, "gemini-3.8-flash", 0.4, "");
+        const { model, temperature } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.4, "");
 
         const auditResponse = await withTimeout(
           aiClient.models.generateContent({
             model,
             contents: auditPrompt,
-            config: { temperature }
+            config: buildGeminiConfig(model, undefined, temperature)
           }),
-          5000
+          15000
         );
 
         const auditText = auditResponse?.text?.trim() || generateFallbackAudit();
@@ -4698,19 +4793,15 @@ Keep it under 130 words, direct, numeric, and easy to scan.`;
         ]
       }`;
 
-      const { model, temperature } = getLLMParameters(llmConfig, cognitiveRules, "gemini-3.8-flash", 0.4, systemInstruction);
+      const { model, temperature } = getLLMParameters(llmConfig, cognitiveRules, "gemini-4-hydrogen", 0.4, systemInstruction);
 
       const response = await withTimeout(
         aiClient.models.generateContent({
           model,
           contents: `Create a quantitative strategy for: "${prompt}"`,
-          config: {
-            systemInstruction,
-            temperature,
-            responseMimeType: "application/json"
-          }
+          config: buildGeminiConfig(model, systemInstruction, temperature, "application/json")
         }),
-        5000
+        15000
       );
 
       const strategyData = cleanAndParseJSON(response.text || "{}");

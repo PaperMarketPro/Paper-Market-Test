@@ -96,15 +96,44 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
     e.preventDefault();
     setFeedback(null);
 
+    if (!Number.isFinite(qty) || qty < 1) {
+      setFeedback({ success: false, message: 'Quantity must be at least 1.' });
+      return;
+    }
+
+    const parsedLimit = orderType !== 'Market' ? parseFloat(limitPrice) : undefined;
+    if (orderType !== 'Market' && (!Number.isFinite(parsedLimit) || (parsedLimit ?? 0) <= 0)) {
+      setFeedback({ success: false, message: 'Please enter a valid positive limit price.' });
+      return;
+    }
+
+    const parsedTrigger = orderType === 'Stop-Loss' ? parseFloat(triggerPrice) : undefined;
+    if (orderType === 'Stop-Loss' && (!Number.isFinite(parsedTrigger) || (parsedTrigger ?? 0) <= 0)) {
+      setFeedback({ success: false, message: 'Please enter a valid positive trigger price.' });
+      return;
+    }
+
+    const parsedSL = stopLoss.trim() ? parseFloat(stopLoss) : undefined;
+    if (stopLoss.trim() && (!Number.isFinite(parsedSL) || (parsedSL ?? 0) <= 0)) {
+      setFeedback({ success: false, message: 'Stop-Loss price must be a positive number.' });
+      return;
+    }
+
+    const parsedTarget = target.trim() ? parseFloat(target) : undefined;
+    if (target.trim() && (!Number.isFinite(parsedTarget) || (parsedTarget ?? 0) <= 0)) {
+      setFeedback({ success: false, message: 'Target price must be a positive number.' });
+      return;
+    }
+
     const res = addOrder({
       symbol: selectedAsset.symbol,
       direction,
       type: orderType,
-      quantity: qty,
-      price: orderType !== 'Market' ? parseFloat(limitPrice) : undefined,
-      triggerPrice: orderType === 'Stop-Loss' ? parseFloat(triggerPrice) : undefined,
-      stopLoss: stopLoss ? parseFloat(stopLoss) : undefined,
-      target: target ? parseFloat(target) : undefined
+      quantity: Math.floor(qty),
+      price: parsedLimit,
+      triggerPrice: parsedTrigger,
+      stopLoss: parsedSL,
+      target: parsedTarget
     });
 
     setFeedback(res);
