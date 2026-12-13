@@ -2729,7 +2729,7 @@ app.get("/api/market/stream", (req, res) => {
     for (const url of urlsToTry) {
       try {
         const response = await fetch(url, {
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(2800),
           headers: {
             "Authorization": `Bearer ${token}`,
             "Accept": "application/json"
@@ -2755,7 +2755,7 @@ app.get("/api/market/stream", (req, res) => {
       try {
         const searchUrl = `https://api.upstox.com/v2/instruments/search?search_text=${encodeURIComponent(frontendSymbol)}`;
         const searchResponse = await fetch(searchUrl, {
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(2200),
           headers: {
             "Authorization": `Bearer ${token}`,
             "Accept": "application/json"
@@ -2786,7 +2786,7 @@ app.get("/api/market/stream", (req, res) => {
               for (const url of searchUrls) {
                 try {
                   const response = await fetch(url, {
-                    signal: AbortSignal.timeout(4000),
+                    signal: AbortSignal.timeout(2500),
                     headers: {
                       "Authorization": `Bearer ${token}`,
                       "Accept": "application/json"
@@ -2809,6 +2809,8 @@ app.get("/api/market/stream", (req, res) => {
     throw lastError || new Error("No Upstox candle data available for this instrument/timeframe.");
   }
 
+  const serverCandleCache = new Map<string, { candles: any[]; timestamp: number }>();
+
   app.get("/api/integrations/upstox/candles", async (req, res) => {
     const { symbol, timeframe } = req.query;
 
@@ -2826,6 +2828,13 @@ app.get("/api/market/stream", (req, res) => {
 
     if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
       return res.json({ fallback: true, message: "Upstox not connected. Using premium simulation." });
+    }
+
+    const cacheKey = `${symbol}_${timeframe}`;
+    const cachedEntry = serverCandleCache.get(cacheKey);
+    if (cachedEntry && Date.now() - cachedEntry.timestamp < 30000) {
+      res.setHeader("Cache-Control", "public, max-age=15, s-maxage=30, stale-while-revalidate=60");
+      return res.json({ success: true, candles: cachedEntry.candles, cached: true });
     }
 
     try {
@@ -2910,6 +2919,13 @@ app.get("/api/market/stream", (req, res) => {
         };
       });
 
+      serverCandleCache.set(cacheKey, { candles, timestamp: Date.now() });
+      if (serverCandleCache.size > 200) {
+        const firstKey = serverCandleCache.keys().next().value;
+        if (firstKey) serverCandleCache.delete(firstKey);
+      }
+
+      res.setHeader("Cache-Control", "public, max-age=15, s-maxage=30, stale-while-revalidate=60");
       res.json({ success: true, candles });
     } catch (error: any) {
       res.json({ fallback: true, message: error.message });
@@ -2950,6 +2966,17 @@ app.get("/api/market/stream", (req, res) => {
         simulatedPrices[sym] = Number((base * (1 + (Math.random() * 0.002 - 0.001))).toFixed(2));
       });
       return res.json({ success: true, prices: simulatedPrices, fallback: true, message: "Upstox simulation active." });
+    }
+
+    // 1. Edge & Memory In-Flight Caching:
+    // If real ticks were recorded in memory within the last 1500ms, immediately serve them!
+    if (Date.now() - lastUpstoxRealTickTime < 1500 && latestTicksCache.size >= 10) {
+      const cachedPrices: Record<string, number> = {};
+      latestTicksCache.forEach((tick, sym) => {
+        if (tick.ltp > 0) cachedPrices[sym] = tick.ltp;
+      });
+      res.setHeader("Cache-Control", "public, max-age=1, s-maxage=1, stale-while-revalidate=2");
+      return res.json({ success: true, prices: cachedPrices, fallback: false, cached: true });
     }
 
     try {
@@ -3019,6 +3046,7 @@ app.get("/api/market/stream", (req, res) => {
         }
       });
 
+      res.setHeader("Cache-Control", "public, max-age=1, s-maxage=1, stale-while-revalidate=2");
       res.json({ success: true, prices, rawKeys, fallback: isFallback });
     } catch (error: any) {
       console.warn("Upstox LTP Fetch Exception:", error.message);

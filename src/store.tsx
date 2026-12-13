@@ -67,7 +67,7 @@ export interface MainAppContextType {
   confirmSebiRiskDisclosure: () => void;
 }
 
-import { getApiUrl, getWsUrl } from './config';
+import { getApiUrl, getWsUrl, isDirectWsSupported } from './config';
 
 export type WSConnectionState = 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'DISCONNECTED';
 
@@ -790,6 +790,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pendingTicksRef = useRef<Record<string, { ltp?: number; change?: number; high?: number; low?: number; isSim?: boolean; isReal?: boolean }>>({});
   const lastLiveTicksRef = useRef<Record<string, number>>({});
+  const lastRealTickTimestampRef = useRef<number>(0);
 
   const getStoredUpstoxToken = useCallback((): string | null => {
     try {
@@ -825,11 +826,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const json = await res.json();
         if (json.success && json.prices) {
           const prices = json.prices as Record<string, number>;
+          lastRealTickTimestampRef.current = Date.now();
           Object.entries(prices).forEach(([symbol, ltp]) => {
             if (ltp > 0) {
               pendingTicksRef.current[symbol] = { ltp, isSim: false };
             }
           });
+          setUpstoxStatus(prev => ({
+            ...prev,
+            connected: true,
+            isRealUpstox: !json.fallback,
+            isStale: false
+          }));
         }
       }
     } catch (_) {
@@ -972,9 +980,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     fetchRealUpstoxLtp();
-    const interval = setInterval(fetchRealUpstoxLtp, 5000);
+    // In serverless deployment (Vercel) or when WS is not connected, poll rapidly at 1.5s cadence using Edge Caching.
+    // When WebSocket is connected, poll at a conservative 10s cadence as a background health check.
+    const pollInterval = (!isDirectWsSupported() || !upstoxStatus.wsConnected) ? 1500 : 10000;
+    const interval = setInterval(fetchRealUpstoxLtp, pollInterval);
     return () => clearInterval(interval);
-  }, [fetchRealUpstoxLtp]);
+  }, [fetchRealUpstoxLtp, upstoxStatus.wsConnected]);
 
   // Listen for success messages from OAuth popup
   useEffect(() => {
@@ -1179,6 +1190,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const connectClientWs = () => {
       try {
         const wsUrl = getWsUrl();
+        if (!wsUrl || !isDirectWsSupported()) {
+          // On Vercel / serverless host without dedicated WS daemon:
+          // Cleanly use adaptive edge polling without failing WebSocket handshakes
+          setUpstoxStatus(prev => ({
+            ...prev,
+            connected: true,
+            wsConnected: false,
+            wsConnectionState: 'CONNECTED',
+          }));
+          return;
+        }
+
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {
@@ -1194,6 +1217,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           try {
             const data = JSON.parse(event.data);
             if (data.type === 'TICK' && data.symbol && data.ltp) {
+              lastRealTickTimestampRef.current = Date.now();
               pendingTicksRef.current[data.symbol] = {
                 ltp: data.ltp,
                 high: data.high,
@@ -1202,6 +1226,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 isSim: false
               };
             } else if (data.type === 'SNAPSHOT' && Array.isArray(data.ticks)) {
+              lastRealTickTimestampRef.current = Date.now();
               data.ticks.forEach((t: any) => {
                 if (t.symbol && t.ltp) {
                   pendingTicksRef.current[t.symbol] = {
@@ -1233,18 +1258,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         ws.onclose = () => {
           reconnectAttempts++;
-          const delay = Math.min(5000, 1000 * Math.pow(1.5, reconnectAttempts));
+          if (reconnectAttempts > 8) {
+            // Stop infinite reconnect storm on unsupported hosts
+            setUpstoxStatus(prev => ({
+              ...prev,
+              wsConnected: false,
+              wsConnectionState: 'CONNECTED',
+            }));
+            return;
+          }
+          const delay = Math.min(10000, 1000 * Math.pow(1.5, reconnectAttempts));
           reconnectTimeout = setTimeout(connectClientWs, delay);
           if (!fallbackInterval) startFallbackSimulation();
         };
       } catch (_) {
-        startFallbackSimulation();
+        if (!fallbackInterval) startFallbackSimulation();
       }
     };
 
     const startFallbackSimulation = () => {
       if (fallbackInterval) return;
       fallbackInterval = setInterval(() => {
+        // If live real Upstox market ticks have arrived recently (< 25 seconds), do NOT inject artificial simulated ticks!
+        if (Date.now() - lastRealTickTimestampRef.current < 25000) {
+          return;
+        }
+
         const all = instrumentsRef.current;
         if (!all || all.length === 0) return;
 
