@@ -154,7 +154,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const isSyncReady = useRef(false);
 
-  // Financial arrays
+  // Financial arrays (core ~115 instruments load immediately; full ~2,600+ catalog hydrates asynchronously post-mount)
   const [instruments, setInstruments] = useState<Instrument[]>(INITIAL_INSTRUMENTS);
   const [futures, setFutures] = useState<Instrument[]>(() => generateFuturesForInstruments(INITIAL_INSTRUMENTS));
   const [optionChain, setOptionChain] = useState<OptionChainItem[]>(MOCK_OPTION_CHAIN);
@@ -483,6 +483,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     futuresRef.current = futures;
   }, [futures]);
+
+  // Hydrate extended NSE equity & futures catalog asynchronously post-mount to keep initial bundle and boot fast
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      import('./moreStocks')
+        .then(({ MORE_100_INSTRUMENTS }) => {
+          if (cancelled || !Array.isArray(MORE_100_INSTRUMENTS) || MORE_100_INSTRUMENTS.length === 0) {
+            return;
+          }
+          const existingPreset = new Set(instrumentsRef.current.map((i) => i.symbol));
+          const extraInstruments = MORE_100_INSTRUMENTS.filter((i) => !existingPreset.has(i.symbol));
+          if (extraInstruments.length === 0) return;
+          const extraFutures = generateFuturesForInstruments(extraInstruments);
+
+          startTransition(() => {
+            setInstruments((prev) => {
+              const seen = new Set(prev.map((i) => i.symbol));
+              const toAdd = extraInstruments.filter((i) => !seen.has(i.symbol));
+              return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+            });
+            setFutures((prev) => {
+              const seen = new Set(prev.map((f) => f.symbol));
+              const toAdd = extraFutures.filter((f) => !seen.has(f.symbol));
+              return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+            });
+          });
+        })
+        .catch(() => {
+          // Core preset instruments remain active
+        });
+    }, 80);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
 
   const enforceMarketHoursRef = useRef(enforceMarketHours);
   useEffect(() => {
@@ -1062,15 +1100,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('message', handleMessage);
   }, [refreshUpstoxStatus]);
 
-  // Simulating live ticking prices via custom WebSocket server
+  // Streaming live ticking prices via WebSocket (with adaptive REST fallback)
   useEffect(() => {
+    let isMounted = true;
     let ws: WebSocket | null = null;
     let reconnectTimeout: any = null;
-    let fallbackInterval: any = null;
     let batchInterval: any = null;
-    let pingInterval: any = null;
     let reconnectAttempts = 0;
-    let lastMsgTime = Date.now();
+
+    const extractFutureBaseSymbol = (futSymbol: string): string => {
+      if (futSymbol.endsWith(' FUT')) {
+        const expirySpaceIdx = futSymbol.lastIndexOf(' ', futSymbol.length - 5);
+        if (expirySpaceIdx > 0) {
+          return futSymbol.slice(0, expirySpaceIdx);
+        }
+      }
+      const firstSpace = futSymbol.indexOf(' ');
+      return firstSpace > 0 ? futSymbol.slice(0, firstSpace) : futSymbol;
+    };
 
     // Process pending ticks every 400ms for smooth UI rendering without high CPU overhead
     batchInterval = setInterval(() => {
@@ -1084,135 +1131,132 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         delete pendingMap[key];
       }
 
-      let latestInsts = instrumentsRef.current;
-      let latestFuts = futuresRef.current;
+      // 1. Batch update instruments
+      setInstruments(prev => {
+        let changed = false;
+        const next = prev.map(inst => {
+          const tick = ticksToProcess[inst.symbol];
+          if (!tick) return inst;
 
-        // 1. Batch update instruments
-        setInstruments(prev => {
-          let changed = false;
-          const next = prev.map(inst => {
-            const tick = ticksToProcess[inst.symbol];
-            if (!tick) return inst;
+          let nextLtp = inst.ltp;
+          let nextChange = inst.change;
+          let nextHigh = inst.high;
+          let nextLow = inst.low;
 
-            let nextLtp = inst.ltp;
-            let nextChange = inst.change;
-            let nextHigh = inst.high;
-            let nextLow = inst.low;
+          if (tick.ltp !== undefined && tick.ltp > 0) {
+            nextLtp = Number(tick.ltp.toFixed(2));
+            const baseVal = inst.sparkline[0] || nextLtp;
+            nextChange = tick.change ?? Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
+            nextHigh = tick.high ? Math.max(tick.high, nextLtp) : (nextLtp > inst.high ? nextLtp : inst.high);
+            nextLow = tick.low ? Math.min(tick.low, nextLtp) : (nextLtp < inst.low ? nextLtp : inst.low);
+          } else if (tick.isSim) {
+            nextLtp = randomWalk(inst.ltp, inst.low * 0.98, inst.high * 1.02, 0.0008);
+            const baseVal = inst.sparkline[0] || nextLtp;
+            nextChange = Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
+            nextHigh = nextLtp > inst.high ? nextLtp : inst.high;
+            nextLow = nextLtp < inst.low ? nextLtp : inst.low;
+          } else {
+            return inst;
+          }
 
-            if (tick.ltp !== undefined && tick.ltp > 0) {
-              nextLtp = Number(tick.ltp.toFixed(2));
-              const baseVal = inst.sparkline[0] || nextLtp;
-              nextChange = tick.change ?? Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
-              nextHigh = tick.high ? Math.max(tick.high, nextLtp) : (nextLtp > inst.high ? nextLtp : inst.high);
-              nextLow = tick.low ? Math.min(tick.low, nextLtp) : (nextLtp < inst.low ? nextLtp : inst.low);
-            } else if (tick.isSim) {
-              nextLtp = randomWalk(inst.ltp, inst.low * 0.98, inst.high * 1.02, 0.0008);
-              const baseVal = inst.sparkline[0] || nextLtp;
-              nextChange = Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
-              nextHigh = nextLtp > inst.high ? nextLtp : inst.high;
-              nextLow = nextLtp < inst.low ? nextLtp : inst.low;
-            } else {
-              return inst;
-            }
+          if (nextLtp === inst.ltp && nextChange === inst.change) {
+            return inst;
+          }
 
-            if (nextLtp === inst.ltp && nextChange === inst.change) {
-              return inst;
-            }
-
-            changed = true;
-            const sparkCopy = [...inst.sparkline.slice(1), nextLtp];
-            return {
-              ...inst,
-              ltp: nextLtp,
-              change: nextChange,
-              high: nextHigh,
-              low: nextLow,
-              sparkline: sparkCopy
-            };
-          });
-          if (changed) latestInsts = next;
-          return changed ? next : prev;
+          changed = true;
+          const sparkCopy = [...inst.sparkline.slice(1), nextLtp];
+          return {
+            ...inst,
+            ltp: nextLtp,
+            change: nextChange,
+            high: nextHigh,
+            low: nextLow,
+            sparkline: sparkCopy
+          };
         });
+        return changed ? next : prev;
+      });
 
-        // 2. Batch update futures
-        const tickKeys = Object.keys(ticksToProcess);
-        setFutures(prev => {
-          let changed = false;
-          const next = prev.map(inst => {
-            let matchedSymbol: string | null = null;
-            let matchedTick: any = null;
+      // 2. Batch update futures using O(1) base symbol lookup (no random noise mutations)
+      setFutures(prev => {
+        let changed = false;
+        const next = prev.map(inst => {
+          let matchedSymbol: string | null = null;
+          let matchedTick: any = ticksToProcess[inst.symbol];
 
-            for (const sym of tickKeys) {
-              if (inst.symbol.startsWith(sym) || 
-                  (sym === 'NIFTY 50' && inst.symbol.startsWith('NIFTY')) ||
-                  (sym === 'BANKNIFTY' && inst.symbol.startsWith('BANKNIFTY'))) {
-                matchedSymbol = sym;
-                matchedTick = ticksToProcess[sym];
-                break;
-              }
+          if (matchedTick) {
+            matchedSymbol = inst.symbol;
+          } else {
+            const baseSym = extractFutureBaseSymbol(inst.symbol);
+            if (ticksToProcess[baseSym]) {
+              matchedSymbol = baseSym;
+              matchedTick = ticksToProcess[baseSym];
+            } else if (baseSym === 'NIFTY' && ticksToProcess['NIFTY 50']) {
+              matchedSymbol = 'NIFTY 50';
+              matchedTick = ticksToProcess['NIFTY 50'];
+            } else if (baseSym === 'NIFTY 50' && ticksToProcess['NIFTY']) {
+              matchedSymbol = 'NIFTY';
+              matchedTick = ticksToProcess['NIFTY'];
             }
+          }
 
-            if (!matchedTick) return inst;
+          if (!matchedTick) return inst;
 
-            let nextLtp = inst.ltp;
-            let nextChange = inst.change;
-            let nextHigh = inst.high;
-            let nextLow = inst.low;
+          let nextLtp = inst.ltp;
+          let nextChange = inst.change;
+          let nextHigh = inst.high;
+          let nextLow = inst.low;
 
-            if (matchedTick.isSim) {
-              nextLtp = randomWalk(inst.ltp, inst.low * 0.98, inst.high * 1.02);
-              const baseVal = inst.sparkline[0] || nextLtp;
-              nextChange = Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
-              nextHigh = nextLtp > inst.high ? nextLtp : inst.high;
-              nextLow = nextLtp < inst.low ? nextLtp : inst.low;
-            } else {
-              let baseLtp = inst.symbol === matchedSymbol ? (matchedTick.ltp ?? inst.ltp) : (matchedTick.ltp ?? inst.ltp) * 1.0025;
-              if (Math.abs(baseLtp - inst.ltp) < 0.01) {
-                const microNoise = (Math.random() - 0.5) * (baseLtp * 0.0006);
-                baseLtp = Number((baseLtp + microNoise).toFixed(2));
-              }
-              nextLtp = baseLtp;
-              const baseVal = inst.sparkline[0] || nextLtp;
-              nextChange = matchedTick.change ?? Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
-              nextHigh = matchedTick.high ? Math.max(matchedTick.high, nextLtp) : (nextLtp > inst.high ? nextLtp : inst.high);
-              nextLow = matchedTick.low ? Math.min(matchedTick.low, nextLtp) : (nextLtp < inst.low ? nextLtp : inst.low);
-            }
+          if (matchedTick.isSim) {
+            nextLtp = randomWalk(inst.ltp, inst.low * 0.98, inst.high * 1.02);
+            const baseVal = inst.sparkline[0] || nextLtp;
+            nextChange = Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
+            nextHigh = nextLtp > inst.high ? nextLtp : inst.high;
+            nextLow = nextLtp < inst.low ? nextLtp : inst.low;
+          } else {
+            const rawLtp = inst.symbol === matchedSymbol
+              ? (matchedTick.ltp ?? inst.ltp)
+              : (matchedTick.ltp ?? inst.ltp) * 1.0025;
+            nextLtp = Number(rawLtp.toFixed(2));
+            const baseVal = inst.sparkline[0] || nextLtp;
+            nextChange = matchedTick.change ?? Number((((nextLtp - baseVal) / baseVal) * 100).toFixed(2));
+            nextHigh = matchedTick.high ? Math.max(matchedTick.high, nextLtp) : (nextLtp > inst.high ? nextLtp : inst.high);
+            nextLow = matchedTick.low ? Math.min(matchedTick.low, nextLtp) : (nextLtp < inst.low ? nextLtp : inst.low);
+          }
 
-            if (Math.abs(nextLtp - inst.ltp) < 0.01 && Math.abs(nextChange - inst.change) < 0.01) {
-              return inst;
-            }
+          if (Math.abs(nextLtp - inst.ltp) < 0.01 && Math.abs(nextChange - inst.change) < 0.01) {
+            return inst;
+          }
 
-            changed = true;
-            const sparkCopy = [...inst.sparkline.slice(1), nextLtp];
-            return {
-              ...inst,
-              ltp: nextLtp,
-              change: nextChange,
-              high: nextHigh,
-              low: nextLow,
-              sparkline: sparkCopy,
-            };
-          });
-          if (changed) latestFuts = next;
-          return changed ? next : prev;
+          changed = true;
+          const sparkCopy = [...inst.sparkline.slice(1), nextLtp];
+          return {
+            ...inst,
+            ltp: nextLtp,
+            change: nextChange,
+            high: nextHigh,
+            low: nextLow,
+            sparkline: sparkCopy,
+          };
         });
+        return changed ? next : prev;
+      });
 
-        // 3. Batch update optionChain
+      // 3. Batch update optionChain
+      const niftyTick = ticksToProcess['NIFTY 50'] || ticksToProcess['NIFTY'];
+      if (niftyTick) {
         setOptionChain(prev => {
           let changed = false;
           const next = prev.map(item => {
-            const tick = ticksToProcess['NIFTY 50'] || ticksToProcess['NIFTY'];
-            if (!tick) return item;
-
             let callLtp = item.calls.ltp;
             let putLtp = item.puts.ltp;
 
-            if (tick.isSim) {
+            if (niftyTick.isSim) {
               callLtp = randomWalk(item.calls.ltp, item.calls.ltp * 0.95, item.calls.ltp * 1.05, 0.002);
               putLtp = randomWalk(item.puts.ltp, item.puts.ltp * 0.95, item.puts.ltp * 1.05, 0.002);
-            } else if (tick.ltp !== undefined) {
+            } else if (niftyTick.ltp !== undefined) {
               const strike = item.strike;
-              const spot = tick.ltp;
+              const spot = niftyTick.ltp;
               const distance = strike - spot;
               const strikeStep = 50;
 
@@ -1240,15 +1284,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           return changed ? next : prev;
         });
+      }
     }, 400);
 
     // Connect to backend WebSocket to stream real-time Upstox market ticks
     const connectClientWs = () => {
+      if (!isMounted) return;
       try {
         const wsUrl = getWsUrl();
-        if (!wsUrl || !isDirectWsSupported()) {
+        if (!wsUrl || !isDirectWsSupported() || upstoxStatusRef.current.transport === 'rest-polling') {
           // On Vercel / serverless host without dedicated WS daemon:
-          // REST polling drives live quotes cleanly; do not report a fake WebSocket connection.
+          // REST polling drives live quotes cleanly; do not open or reconnect WS.
           setUpstoxStatus(prev => ({
             ...prev,
             wsConnected: false,
@@ -1260,11 +1306,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {
+          if (!isMounted) return;
           reconnectAttempts = 0;
           refreshUpstoxStatus();
         };
 
         ws.onmessage = (event) => {
+          if (!isMounted) return;
           try {
             const data = JSON.parse(event.data);
             if (data.type === 'TICK' && data.symbol && data.ltp && data.isReal !== false) {
@@ -1307,6 +1355,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         ws.onerror = () => {
+          if (!isMounted) return;
           setUpstoxStatus(prev => ({
             ...prev,
             wsConnected: false,
@@ -1315,6 +1364,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         ws.onclose = () => {
+          if (!isMounted) return;
+          if (!isDirectWsSupported() || upstoxStatusRef.current.transport === 'rest-polling') {
+            setUpstoxStatus(prev => ({
+              ...prev,
+              wsConnected: false,
+              wsConnectionState: 'DISCONNECTED',
+            }));
+            return;
+          }
           reconnectAttempts++;
           if (reconnectAttempts > 8) {
             setUpstoxStatus(prev => ({
@@ -1328,6 +1386,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reconnectTimeout = setTimeout(connectClientWs, delay);
         };
       } catch (_) {
+        if (!isMounted) return;
         setUpstoxStatus(prev => ({
           ...prev,
           wsConnected: false,
@@ -1339,11 +1398,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     connectClientWs();
 
     return () => {
+      isMounted = false;
       if (ws) {
         try { ws.close(); } catch (_) {}
       }
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (fallbackInterval) clearInterval(fallbackInterval);
       if (batchInterval) clearInterval(batchInterval);
     };
   }, [refreshUpstoxStatus]);
@@ -2371,20 +2430,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const livePositions = useMemo(() => {
     if (!allPositions || allPositions.length === 0) return [];
-    let priceMap: Map<string, number> | null = null;
-    return allPositions.map(pos => {
-      if (pos.status !== 'Open') return pos;
-      if (!priceMap) {
-        priceMap = new Map();
-        instruments.forEach(i => priceMap!.set(i.symbol, i.ltp));
-        futures.forEach(f => priceMap!.set(f.symbol, f.ltp));
+    const openSymbols = new Set<string>();
+    for (let i = 0; i < allPositions.length; i++) {
+      if (allPositions[i].status === 'Open') {
+        openSymbols.add(allPositions[i].symbol);
       }
+    }
+    if (openSymbols.size === 0) return allPositions;
+
+    const priceMap = new Map<string, number>();
+    for (let i = 0; i < instruments.length && priceMap.size < openSymbols.size; i++) {
+      const inst = instruments[i];
+      if (openSymbols.has(inst.symbol)) {
+        priceMap.set(inst.symbol, inst.ltp);
+      }
+    }
+    if (priceMap.size < openSymbols.size) {
+      for (let i = 0; i < futures.length && priceMap.size < openSymbols.size; i++) {
+        const fut = futures[i];
+        if (openSymbols.has(fut.symbol)) {
+          priceMap.set(fut.symbol, fut.ltp);
+        }
+      }
+    }
+
+    let changed = false;
+    const next = allPositions.map(pos => {
+      if (pos.status !== 'Open') return pos;
       const matchLtp = priceMap.get(pos.symbol);
       if (matchLtp !== undefined && Math.abs(matchLtp - pos.currentPrice) > 0.01) {
+        changed = true;
         return { ...pos, currentPrice: matchLtp };
       }
       return pos;
     });
+    return changed ? next : allPositions;
   }, [allPositions, instruments, futures]);
 
   const mainContextValue = useMemo<MainAppContextType>(() => ({

@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useMainApp, useMarketData } from '../store';
-import { Shield, Calculator, ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { Shield, Calculator, ArrowRight, RefreshCw, CheckCircle2, Search, ChevronDown } from 'lucide-react';
 import { formatINR, formatNumberIN } from '../utils/currency';
 import { Button, Panel, SectionHeader, SegmentedControl, Input } from './ui';
 
@@ -13,33 +13,33 @@ export const RiskManagement: React.FC = React.memo(() => {
   const { user } = useMainApp();
   const { instruments, futures, setSelectedAssetBySymbol } = useMarketData();
 
-  const allAssets = React.useMemo(
-    () => [...(instruments || []), ...(futures || [])],
-    [instruments, futures]
-  );
-
-  const [selectedSymbol, setSelectedSymbol] = useState<string>('');
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(() => instruments[0]?.symbol || '');
   const [entryPrice, setEntryPrice] = useState<number>(100);
   const [customBalance, setCustomBalance] = useState<number>(user?.virtualBalance || 500000);
   const [riskPercent, setRiskPercent] = useState<number>(1);
   const [stopLossMode, setStopLossMode] = useState<'price' | 'percent'>('percent');
   const [stopLossValue, setStopLossValue] = useState<number>(2);
   const [targetPrice, setTargetPrice] = useState<string>('');
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [assetQuery, setAssetQuery] = useState('');
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const allAssetsRef = React.useRef(allAssets);
-  useEffect(() => {
-    allAssetsRef.current = allAssets;
-  }, [allAssets]);
+  const instrumentsRef = useRef(instruments);
+  instrumentsRef.current = instruments;
+  const futuresRef = useRef(futures);
+  futuresRef.current = futures;
 
   useEffect(() => {
-    if (!selectedSymbol && allAssets.length > 0) {
-      setSelectedSymbol((prev) => prev || allAssets[0]?.symbol || '');
+    if (!selectedSymbol && instruments.length > 0) {
+      setSelectedSymbol(instruments[0].symbol);
     }
-  }, [selectedSymbol, allAssets.length]);
+  }, [selectedSymbol, instruments.length]);
 
   useEffect(() => {
     if (!selectedSymbol) return;
-    const asset = allAssetsRef.current.find((a) => a.symbol === selectedSymbol);
+    const asset =
+      instrumentsRef.current.find((a) => a.symbol === selectedSymbol) ||
+      futuresRef.current.find((a) => a.symbol === selectedSymbol);
     if (asset) {
       setEntryPrice(asset.ltp);
       if (stopLossMode === 'percent') {
@@ -49,6 +49,55 @@ export const RiskManagement: React.FC = React.memo(() => {
       }
     }
   }, [selectedSymbol, stopLossMode]);
+
+  useEffect(() => {
+    if (!isDropdownOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isDropdownOpen]);
+
+  const selectedAssetObj = useMemo(() => {
+    return (
+      instruments.find((a) => a.symbol === selectedSymbol) ||
+      futures.find((a) => a.symbol === selectedSymbol) ||
+      instruments[0]
+    );
+  }, [instruments, futures, selectedSymbol]);
+
+  const filteredAssets = useMemo(() => {
+    if (!isDropdownOpen) return [];
+    const q = assetQuery.trim().toLowerCase();
+    const matches: typeof instruments = [];
+    const limit = 50;
+
+    for (let i = 0; i < instruments.length && matches.length < limit; i++) {
+      const a = instruments[i];
+      if (!q || a.symbol.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)) {
+        matches.push(a);
+      }
+    }
+    if (matches.length < limit) {
+      for (let i = 0; i < futures.length && matches.length < limit; i++) {
+        const a = futures[i];
+        if (!q || a.symbol.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)) {
+          matches.push(a);
+        }
+      }
+    }
+    return matches;
+  }, [isDropdownOpen, assetQuery, instruments, futures]);
 
   if (!user) return null;
 
@@ -123,21 +172,68 @@ export const RiskManagement: React.FC = React.memo(() => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 relative" ref={dropdownRef}>
               <label className="text-xs font-medium text-[var(--text-secondary)] block">
                 Instrument
               </label>
-              <select
-                value={selectedSymbol}
-                onChange={(e) => setSelectedSymbol(e.target.value)}
-                className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3 text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
+              <button
+                type="button"
+                aria-expanded={isDropdownOpen}
+                aria-label="Select Instrument"
+                onClick={() => setIsDropdownOpen((prev) => !prev)}
+                className="w-full h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] rounded-lg px-3 text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)] flex items-center justify-between gap-2 cursor-pointer"
               >
-                {allAssets.map((asset) => (
-                  <option key={asset.symbol} value={asset.symbol}>
-                    {asset.symbol} ({formatINR(asset.ltp)})
-                  </option>
-                ))}
-              </select>
+                <span className="truncate font-mono">
+                  {selectedSymbol} ({formatINR(selectedAssetObj?.ltp ?? entryPrice)})
+                </span>
+                <ChevronDown className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isDropdownOpen && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl shadow-xl overflow-hidden">
+                  <div className="p-2 border-b border-[var(--border-subtle)] relative">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-4.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={assetQuery}
+                      onChange={(e) => setAssetQuery(e.target.value)}
+                      placeholder="Search stock or futures..."
+                      autoFocus
+                      className="w-full h-8 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-md pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    />
+                  </div>
+                  <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                    {filteredAssets.length > 0 ? (
+                      filteredAssets.map((asset) => (
+                        <button
+                          key={asset.symbol}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSymbol(asset.symbol);
+                            setIsDropdownOpen(false);
+                            setAssetQuery('');
+                          }}
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer ${
+                            asset.symbol === selectedSymbol ? 'bg-[var(--brand-subtle)]/40 text-[var(--brand-primary)]' : 'text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-mono font-semibold block truncate">{asset.symbol}</span>
+                            <span className="text-[11px] text-[var(--text-muted)] block truncate">{asset.name}</span>
+                          </div>
+                          <span className="font-mono tabular-nums shrink-0 text-[var(--text-secondary)]">
+                            {formatINR(asset.ltp)}
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="px-3 py-4 text-center text-xs text-[var(--text-muted)]">
+                        No matching instruments
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

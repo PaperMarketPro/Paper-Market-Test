@@ -4,7 +4,6 @@
  */
 
 import { Instrument, OptionChainItem, Course, Badge, Challenge, AIInsight, Position, Order, JournalEntry } from './types';
-import { MORE_100_INSTRUMENTS } from './moreStocks';
 import { getFuturesExpiries } from './derivativesUtils';
 
 // Helper to generate a small random walk
@@ -1673,7 +1672,7 @@ const PRESET_INSTRUMENTS: Instrument[] = [
 const seenSymbols = new Set<string>();
 const deduplicatedInstruments: Instrument[] = [];
 
-for (const inst of [...PRESET_INSTRUMENTS, ...MORE_100_INSTRUMENTS]) {
+for (const inst of PRESET_INSTRUMENTS) {
   if (!seenSymbols.has(inst.symbol)) {
     seenSymbols.add(inst.symbol);
     deduplicatedInstruments.push(inst);

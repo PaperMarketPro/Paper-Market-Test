@@ -137,6 +137,8 @@ const StockChartBase: React.FC<StockChartProps> = ({
     let isMounted = true;
     const symbol = activeAsset.symbol;
     const ltp = activeAsset.ltp;
+    const controller = new AbortController();
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     const loadCandles = async () => {
       try {
@@ -148,8 +150,7 @@ const StockChartBase: React.FC<StockChartProps> = ({
         if (symbol.includes(' CE') || symbol.includes(' PE')) {
           throw new Error('Options use simulated history');
         }
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
+        timeoutId = setTimeout(() => controller.abort(), 12000);
         const res = await fetch(
           getApiUrl(
             `/api/integrations/upstox/candles?symbol=${encodeURIComponent(
@@ -158,7 +159,10 @@ const StockChartBase: React.FC<StockChartProps> = ({
           ),
           { headers, signal: controller.signal }
         );
-        clearTimeout(timeoutId);
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
         if (!res.ok) throw new Error('Network error loading candles');
         const candlesText = await res.text();
         let data: any = {};
@@ -176,8 +180,16 @@ const StockChartBase: React.FC<StockChartProps> = ({
           }
           return;
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (!isMounted || controller.signal.aborted && err?.name === 'AbortError') {
+          return;
+        }
         console.warn('Using reference history fallback for chart candles:', err);
+      } finally {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
       }
 
       if (!isMounted) return;
@@ -264,6 +276,8 @@ const StockChartBase: React.FC<StockChartProps> = ({
 
     return () => {
       isMounted = false;
+      if (timeoutId) clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [activeAsset.symbol, timeframe, computeIndicators]);
 

@@ -478,56 +478,63 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
 
           <div className="max-h-[48vh] overflow-y-auto divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl">
             {finalResults.length > 0 ? (
-              finalResults.map((asset) => {
-                const isChangePositive = asset.change >= 0;
-                return (
-                  <div
-                    key={asset.symbol}
-                    className="p-3.5 flex justify-between items-center gap-3 hover:bg-[var(--bg-elevated)] transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-semibold text-xs sm:text-[13px] text-[var(--text-primary)] truncate">
-                          {asset.symbol}
-                        </span>
-                        <span className="text-xs text-[var(--brand-primary)] font-mono shrink-0">
-                          {asset.type}
+              <>
+                {finalResults.slice(0, 60).map((asset) => {
+                  const isChangePositive = asset.change >= 0;
+                  return (
+                    <div
+                      key={asset.symbol}
+                      className="p-3.5 flex justify-between items-center gap-3 hover:bg-[var(--bg-elevated)] transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-semibold text-xs sm:text-[13px] text-[var(--text-primary)] truncate">
+                            {asset.symbol}
+                          </span>
+                          <span className="text-xs text-[var(--brand-primary)] font-mono shrink-0">
+                            {asset.type}
+                          </span>
+                        </div>
+                        <span className="text-xs text-[var(--text-secondary)] block truncate">
+                          {asset.name}
                         </span>
                       </div>
-                      <span className="text-xs text-[var(--text-secondary)] block truncate">
-                        {asset.name}
-                      </span>
-                    </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <div className="text-right">
-                        <span className="block text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] font-mono tabular-nums">
-                          {formatINR(asset.ltp)}
-                        </span>
-                        <span
-                          className={`text-xs font-mono tabular-nums ${
-                            isChangePositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
-                          }`}
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <span className="block text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] font-mono tabular-nums">
+                            {formatINR(asset.ltp)}
+                          </span>
+                          <span
+                            className={`text-xs font-mono tabular-nums ${
+                              isChangePositive ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
+                            }`}
+                          >
+                            {formatPercent(asset.change)}
+                          </span>
+                        </div>
+
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            setSelectedAssetBySymbol(asset.symbol);
+                            setIsSearchOpen(false);
+                            onNavigate('trade');
+                          }}
                         >
-                          {formatPercent(asset.change)}
-                        </span>
+                          Trade
+                        </Button>
                       </div>
-
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => {
-                          setSelectedAssetBySymbol(asset.symbol);
-                          setIsSearchOpen(false);
-                          onNavigate('trade');
-                        }}
-                      >
-                        Trade
-                      </Button>
                     </div>
+                  );
+                })}
+                {finalResults.length > 60 && (
+                  <div className="px-3.5 py-2.5 text-center text-xs text-[var(--text-muted)]">
+                    Showing top 60 of {finalResults.length} matches — refine your search to narrow results.
                   </div>
-                );
-              })
+                )}
+              </>
             ) : (
               <div className="text-center py-10 text-[var(--text-secondary)] text-xs">
                 No matching instruments found.

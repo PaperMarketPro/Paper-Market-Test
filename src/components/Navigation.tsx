@@ -29,6 +29,49 @@ import { BrandLogo } from './BrandLogo';
 import { SebiRiskModal } from './SebiRiskModal';
 import { formatINR, formatINRCompact } from '../utils/currency';
 
+const prefetchedTabs = new Set<string>();
+function prefetchTab(tab: string) {
+  if (prefetchedTabs.has(tab)) return;
+  prefetchedTabs.add(tab);
+  switch (tab) {
+    case 'dashboard':
+      void import('./Dashboard');
+      break;
+    case 'equity':
+    case 'fno':
+      void import('./Markets');
+      break;
+    case 'trade':
+      void import('./TradeScreen');
+      break;
+    case 'positions':
+      void import('./PositionsList');
+      break;
+    case 'analytics':
+      void import('./Analytics');
+      break;
+    case 'journal':
+      void import('./Journal');
+      break;
+    case 'ai-coach':
+      void import('./AICoach');
+      break;
+    case 'strategy':
+      void import('./StrategyBuilder');
+      break;
+    case 'risk-management':
+      void import('./RiskManagement');
+      break;
+    case 'academy':
+      void import('./Academy');
+      break;
+    case 'profile':
+    case 'settings':
+      void import('./Profile');
+      break;
+  }
+}
+
 interface NavigationProps {
   currentTab: string;
   onNavigate: (tab: string, arg?: any) => void;
@@ -153,6 +196,8 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
                     <button
                       key={item.key}
                       type="button"
+                      onMouseEnter={() => prefetchTab(item.key)}
+                      onFocus={() => prefetchTab(item.key)}
                       onClick={() => handleNavClick(item.key)}
                       className={`w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] transition-colors duration-150 cursor-pointer whitespace-nowrap ${
                         isActive
@@ -279,6 +324,8 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
               <button
                 key={item.key}
                 type="button"
+                onMouseEnter={() => prefetchTab(item.key)}
+                onTouchStart={() => prefetchTab(item.key)}
                 onClick={() => handleNavClick(item.key)}
                 className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 min-h-[44px] rounded-lg transition-colors ${
                   isActive
