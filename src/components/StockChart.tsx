@@ -665,7 +665,7 @@ const StockChartBase: React.FC<StockChartProps> = ({
             </div>
           </Panel>
 
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-[420px] md:min-h-0">
             <TradingViewChart
               theme={theme}
               symbol={activeAsset.symbol}

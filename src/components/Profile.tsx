@@ -113,20 +113,20 @@ export const Profile: React.FC<ProfileProps> = React.memo(
             </div>
           </div>
 
-          <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 border-[var(--border-subtle)] pt-3 sm:pt-0">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 border-[var(--border-subtle)] pt-3 sm:pt-0">
             <div className="flex items-center gap-1.5 bg-[var(--brand-subtle)] px-3 py-1.5 rounded-lg border border-[var(--brand-primary)]/20">
-              <TrendingUp className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
-              <span className="text-xs font-semibold font-mono tabular-nums text-[var(--brand-primary)]">
+              <TrendingUp className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" />
+              <span className="text-xs font-semibold font-mono tabular-nums text-[var(--brand-primary)] whitespace-nowrap">
                 {profileWinRate}% Win Rate
               </span>
             </div>
             <div className="flex items-center gap-1.5 bg-[var(--status-warn-bg)] px-3 py-1.5 rounded-lg border border-[var(--status-warn)]/20">
-              <Flame className="w-3.5 h-3.5 text-[var(--status-warn)]" />
-              <span className="text-xs font-semibold font-mono tabular-nums text-[var(--status-warn)]">
+              <Flame className="w-3.5 h-3.5 text-[var(--status-warn)] shrink-0" />
+              <span className="text-xs font-semibold font-mono tabular-nums text-[var(--status-warn)] whitespace-nowrap">
                 {user.streak}d Streak
               </span>
             </div>
-            <span className="text-xs text-[var(--text-secondary)] font-mono font-semibold tabular-nums">
+            <span className="text-xs text-[var(--text-secondary)] font-mono font-semibold tabular-nums whitespace-nowrap">
               {formatNumberIN(user.xp)} XP
             </span>
           </div>
@@ -389,7 +389,7 @@ export const Profile: React.FC<ProfileProps> = React.memo(
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <span className="text-xs font-mono text-[var(--text-secondary)]">
                     Account: <strong className="text-[var(--text-primary)]">4UAPW6</strong>
                   </span>
@@ -411,7 +411,7 @@ export const Profile: React.FC<ProfileProps> = React.memo(
                   Update Upstox API Analytics Token
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <div className="relative flex-1">
+                  <div className="relative w-full sm:flex-1 min-w-0">
                     <Key className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="password"

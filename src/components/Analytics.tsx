@@ -346,7 +346,7 @@ export const Analytics: React.FC = React.memo(() => {
           </div>
           <div className="mt-4">
             <h3
-              className={`text-xl md:text-2xl font-bold tracking-tight font-mono tabular-nums leading-none ${
+              className={`text-base sm:text-xl md:text-2xl font-bold tracking-tight font-mono tabular-nums leading-tight break-words ${
                 metrics.netPnl >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
               }`}
             >
@@ -413,7 +413,7 @@ export const Analytics: React.FC = React.memo(() => {
           </div>
           <div className="mt-4">
             <h3
-              className={`text-xl md:text-2xl font-bold tracking-tight leading-none font-mono tabular-nums ${
+              className={`text-base sm:text-xl md:text-2xl font-bold tracking-tight leading-tight font-mono tabular-nums break-words ${
                 metrics.expectancy >= 0 ? 'text-[var(--status-bull)]' : 'text-[var(--status-bear)]'
               }`}
             >
@@ -446,7 +446,7 @@ export const Analytics: React.FC = React.memo(() => {
             </div>
           </div>
           <div className="mt-4">
-            <h3 className="text-xl md:text-2xl font-bold tracking-tight text-[var(--status-bear)] leading-none font-mono tabular-nums">
+            <h3 className="text-base sm:text-xl md:text-2xl font-bold tracking-tight text-[var(--status-bear)] leading-tight font-mono tabular-nums break-words">
               -{formatINR(metrics.maxDrawdown, { decimals: 0 })}
             </h3>
             <span className="text-xs text-[var(--text-muted)] mt-1.5 block">Largest peak-to-trough drop</span>
@@ -490,7 +490,7 @@ export const Analytics: React.FC = React.memo(() => {
             subtitle="Gross winning P&L vs gross losing P&L"
           />
           <div className="space-y-2.5">
-            <div className="flex justify-between text-xs font-mono font-semibold tabular-nums">
+            <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs font-mono font-semibold tabular-nums">
               <span className="text-[var(--status-bull)]">
                 Gross Profit (+{formatINR(metrics.grossWin, { decimals: 0 })})
               </span>
@@ -708,7 +708,7 @@ export const Analytics: React.FC = React.memo(() => {
                 return (
                   <div
                     key={item.emotion}
-                    className="flex items-center justify-between border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-3 rounded-xl text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-3 rounded-xl text-xs"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span

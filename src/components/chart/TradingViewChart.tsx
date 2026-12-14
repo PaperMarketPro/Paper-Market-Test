@@ -1415,7 +1415,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
             <div ref={chartContainerRef} className="absolute inset-0" />
 
             {activeTool !== 'cursor' && (
-              <div className="absolute top-3 left-3 bg-[var(--bg-surface)] border border-[var(--brand-primary)] px-3 py-1.5 rounded-lg shadow-[var(--shadow-modal)] z-20 pointer-events-none text-xs text-[var(--text-primary)] font-medium">
+              <div className="absolute top-3 left-3 max-w-[calc(100%-1.5rem)] bg-[var(--bg-surface)] border border-[var(--brand-primary)] px-3 py-1.5 rounded-lg shadow-[var(--shadow-modal)] z-20 pointer-events-none text-xs text-[var(--text-primary)] font-medium">
                 {activeTool === 'draw-support' && 'Click chart to place a green Support line'}
                 {activeTool === 'draw-resistance' && 'Click chart to place a red Resistance line'}
                 {activeTool === 'draw-fib-start' && 'Fibonacci: Click the HIGH / start price'}
@@ -1430,7 +1430,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
             )}
 
             {activeTool === 'draw-marker' && (
-              <div className="absolute top-12 left-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg shadow-[var(--shadow-modal)] z-20 flex items-center gap-2 text-xs text-[var(--text-primary)]">
+              <div className="absolute top-12 left-3 max-w-[calc(100%-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg shadow-[var(--shadow-modal)] z-20 flex items-center gap-2 text-xs text-[var(--text-primary)]">
                 <span>Label:</span>
                 <input
                   type="text"
@@ -1442,7 +1442,11 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
             )}
 
             {rrSetup && (
-              <div className="absolute top-3 right-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg shadow-[var(--shadow-modal)] z-20 flex flex-wrap items-center gap-3 text-xs text-[var(--text-primary)]">
+              <div
+                className={`absolute ${
+                  activeTool !== 'cursor' ? 'top-14 md:top-3' : 'top-3'
+                } right-3 max-w-[calc(100%-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg shadow-[var(--shadow-modal)] z-20 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-primary)]`}
+              >
                 <span className="flex items-center gap-1.5 font-semibold text-[var(--status-bull)] font-mono">
                   <Target className="w-3.5 h-3.5" />
                   <span>R:R {riskRewardRatio}</span>
@@ -1495,7 +1499,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
 
         {/* AI Chart Analyst Sidepanel */}
         {showAIAdvisor && (
-          <div className="w-80 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col h-full shrink-0 relative overflow-hidden select-text">
+          <div className="absolute inset-0 z-30 md:static md:inset-auto md:z-auto w-full md:w-80 md:border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col h-full shrink-0 overflow-hidden select-text">
             <div className="p-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0 bg-[var(--bg-elevated)]">
               <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
@@ -1644,7 +1648,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = React.memo(
                     }
                   }}
                   disabled={isAnalyzing}
-                  className="flex-1 h-9 bg-[var(--bg-input)] border border-[var(--border-subtle)] px-3 rounded-lg text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] disabled:opacity-50"
+                  className="flex-1 min-w-0 h-9 bg-[var(--bg-input)] border border-[var(--border-subtle)] px-3 rounded-lg text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] disabled:opacity-50"
                 />
                 <Button
                   variant="primary"

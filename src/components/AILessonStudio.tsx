@@ -153,7 +153,7 @@ export const AILessonStudio: React.FC<AILessonStudioProps> = ({
           ]}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {lesson.contentHindi && onLanguageChange && (
             <SegmentedControl
               value={lang}
@@ -476,7 +476,7 @@ export const AILessonStudio: React.FC<AILessonStudioProps> = ({
                     className="w-full h-9 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3 text-[var(--text-primary)] font-mono tabular-nums focus:outline-none focus:border-[var(--brand-primary)]"
                   />
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="text-[var(--text-secondary)] block mb-1">Risk %</label>
                     <input
@@ -596,7 +596,7 @@ export const AILessonStudio: React.FC<AILessonStudioProps> = ({
           </div>
 
           {quizSubmitted && (
-            <div className="bg-[var(--brand-subtle)] p-3 rounded-lg border border-[var(--brand-primary)]/20 text-xs text-[var(--text-primary)] flex items-center justify-between gap-2">
+            <div className="bg-[var(--brand-subtle)] p-3 rounded-lg border border-[var(--brand-primary)]/20 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2">
               <span>
                 {selectedOption === 0
                   ? 'Correct! Risk management is the foundation of consistent trading.'

@@ -362,7 +362,7 @@ export const AICoach: React.FC = React.memo(() => {
                 return (
                   <div key={i} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-[85%] rounded-xl px-4 py-3 space-y-1 ${
+                      className={`max-w-[85%] rounded-xl px-4 py-3 space-y-1 break-words overflow-hidden ${
                         isUser
                           ? 'bg-[var(--brand-primary)] text-[var(--brand-fg)]'
                           : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
@@ -424,7 +424,7 @@ export const AICoach: React.FC = React.memo(() => {
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder="Ask about a stock setup, risk rule, or trading mindset..."
-                className="flex-1 h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] rounded-lg px-3.5 focus:outline-none focus:border-[var(--brand-primary)]"
+                className="flex-1 min-w-0 h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] rounded-lg px-3.5 focus:outline-none focus:border-[var(--brand-primary)]"
               />
               <Button
                 type="submit"

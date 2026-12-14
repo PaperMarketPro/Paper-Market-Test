@@ -262,8 +262,8 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
 
       {/* Search & Filter Controls */}
       <Panel padding="sm" className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-        <div className="flex flex-1 flex-wrap sm:flex-nowrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px]">
+        <div className="flex flex-col sm:flex-row w-full sm:flex-1 sm:min-w-0 items-stretch sm:items-center gap-2">
+          <div className="relative w-full sm:flex-1 sm:min-w-[180px]">
             <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -285,7 +285,7 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button
             variant="secondary"
             size="md"
@@ -504,7 +504,7 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
         ) : (
           <div className="space-y-4 text-xs">
             <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
-              <div className="flex-1 space-y-1.5">
+              <div className="w-full sm:flex-1 sm:min-w-0 space-y-1.5">
                 <label className="text-xs font-medium text-[var(--text-secondary)] block">
                   Closed Trade
                 </label>
@@ -546,9 +546,9 @@ export const Journal: React.FC<JournalProps> = React.memo(({ preselectedPosition
 
             {aiError && selectedPosition && (
               <div className="flex items-center justify-between gap-2 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-lg px-3 py-2 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{aiError}</span>
+                  <span className="break-words">{aiError}</span>
                 </div>
                 <Button
                   variant="secondary"

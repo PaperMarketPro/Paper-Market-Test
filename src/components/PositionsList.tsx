@@ -153,10 +153,10 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
 
                 return (
                   <Panel key={pos.id} padding="sm" className="space-y-3">
-                    <div className="flex justify-between items-start gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-sm text-[var(--text-primary)]">
+                    <div className="flex flex-wrap justify-between items-start gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-sm text-[var(--text-primary)] break-all">
                             {pos.symbol}
                           </span>
                           <span
@@ -214,20 +214,20 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
                         </div>
                       </div>
                     ) : (
-                      <div className="flex gap-5 text-xs text-[var(--text-secondary)] font-mono tabular-nums py-1.5 border-y border-[var(--border-subtle)]">
+                      <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)] font-mono tabular-nums py-1.5 border-y border-[var(--border-subtle)]">
                         <span>S/L: {pos.stopLoss ? formatINR(pos.stopLoss) : 'None'}</span>
                         <span>Target: {pos.target ? formatINR(pos.target) : 'None'}</span>
                       </div>
                     )}
 
                     {editingPosId !== pos.id && (
-                      <div className="flex gap-2 pt-0.5">
+                      <div className="flex flex-wrap sm:flex-nowrap gap-2 pt-0.5">
                         <Button
                           variant={isTradingBlocked ? 'secondary' : 'danger-subtle'}
                           size="sm"
                           onClick={() => handleExit(pos.id)}
                           disabled={isTradingBlocked}
-                          className="flex-1"
+                          className="flex-1 min-w-[140px]"
                           title={
                             isTradingBlocked
                               ? 'Indian markets are currently closed. Exiting positions is disabled.'
@@ -330,10 +330,10 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
 
                 return (
                   <Panel key={pos.id} padding="sm" className="space-y-3">
-                    <div className="flex justify-between items-start gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-sm text-[var(--text-primary)]">
+                    <div className="flex flex-wrap justify-between items-start gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-sm text-[var(--text-primary)] break-all">
                             {pos.symbol}
                           </span>
                           <span
@@ -410,10 +410,10 @@ export const PositionsList: React.FC<PositionsListProps> = React.memo(({ onJourn
             />
           ) : (
             orders.map((ord) => (
-              <Panel key={ord.id} padding="sm" className="flex justify-between items-center gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-sm text-[var(--text-primary)]">
+              <Panel key={ord.id} padding="sm" className="flex flex-wrap justify-between items-center gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-sm text-[var(--text-primary)] break-all">
                       {ord.symbol}
                     </span>
                     <span

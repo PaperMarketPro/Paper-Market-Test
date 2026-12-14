@@ -232,8 +232,8 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
         </header>
 
         {/* Mobile Top Bar */}
-        <header className="md:hidden flex justify-between items-center bg-[var(--bg-surface)] px-4 h-14 border-b border-[var(--border-subtle)] sticky top-0 z-40">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="md:hidden flex justify-between items-center gap-2 bg-[var(--bg-surface)] px-3 sm:px-4 h-14 border-b border-[var(--border-subtle)] sticky top-0 z-40">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsDrawerOpen(true)}
@@ -245,8 +245,8 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
             <BrandLogo size="sm" />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1 text-right">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg px-2 sm:px-2.5 py-1 text-right">
               <span className="text-xs text-[var(--text-muted)] block leading-none">Cash</span>
               <span className="text-xs font-semibold text-[var(--text-primary)] font-mono tabular-nums">
                 {formatINRCompact(user.virtualBalance, 2)}
@@ -255,7 +255,7 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
             <button
               type="button"
               onClick={toggleTheme}
-              className="w-9 h-9 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center"
+              className="w-9 h-9 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0"
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -264,7 +264,7 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1440px] mx-auto w-full overflow-x-hidden">
+        <main className="flex-1 p-4 md:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1440px] mx-auto w-full overflow-x-hidden min-w-0">
           {children}
         </main>
 
@@ -280,14 +280,16 @@ export const Navigation: React.FC<NavigationProps> = React.memo(({ currentTab, o
                 key={item.key}
                 type="button"
                 onClick={() => handleNavClick(item.key)}
-                className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-lg transition-colors ${
+                className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 min-h-[44px] rounded-lg transition-colors ${
                   isActive
                     ? 'text-[var(--brand-primary)] font-semibold'
                     : 'text-[var(--text-secondary)] font-medium'
                 }`}
               >
                 {item.icon}
-                <span className="text-xs leading-tight whitespace-nowrap">{item.label}</span>
+                <span className="text-[11px] leading-tight whitespace-nowrap truncate max-w-full">
+                  {item.label}
+                </span>
               </button>
             );
           })}

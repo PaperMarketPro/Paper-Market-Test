@@ -25,7 +25,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const base =
-    'inline-flex items-center justify-center gap-2 font-semibold whitespace-nowrap shrink-0 rounded-lg transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none';
+    'inline-flex items-center justify-center gap-2 max-w-full font-semibold whitespace-nowrap shrink-0 rounded-lg transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none';
 
   const sizeStyles: Record<ButtonSize, string> = {
     sm: 'h-8 px-3 text-xs',
@@ -135,9 +135,9 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   return (
     <div
-      className={`inline-flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] ${
-        fullWidth ? 'w-full' : ''
-      } ${className}`}
+      className={`${
+        fullWidth ? 'flex w-full' : 'inline-flex w-fit'
+      } max-w-full overflow-x-auto scrollbar-none items-center gap-1 p-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] ${className}`}
       role="tablist"
     >
       {items.map((item) => {
@@ -149,13 +149,15 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(item.key as T)}
-            className={`${fullWidth ? 'flex-1' : ''} h-8 px-3 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+            className={`${
+              fullWidth ? 'flex-1 min-w-0 px-2 sm:px-3' : 'shrink-0 px-3'
+            } h-8 rounded-md text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer flex items-center justify-center ${
               active
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-surface)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            {item.label}
+            <span className={fullWidth ? 'truncate' : ''}>{item.label}</span>
           </button>
         );
       })}
@@ -288,7 +290,7 @@ export const Modal: React.FC<ModalProps> = ({
         className={`w-full ${maxWidth} bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl shadow-[var(--shadow-modal)] overflow-hidden flex flex-col max-h-[88vh]`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[var(--border-subtle)]">
+        <div className="flex items-start justify-between gap-4 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)]">
           <div className="min-w-0">
             <h3 className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
               {title}
@@ -306,7 +308,7 @@ export const Modal: React.FC<ModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="overflow-y-auto p-5">{children}</div>
+        <div className="overflow-y-auto p-4 sm:p-5 min-w-0">{children}</div>
       </div>
     </div>
   );

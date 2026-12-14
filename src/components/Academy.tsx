@@ -307,7 +307,7 @@ export const Academy: React.FC = React.memo(() => {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
-              <div className="relative flex-1">
+              <div className="relative w-full lg:flex-1 min-w-0">
                 <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"

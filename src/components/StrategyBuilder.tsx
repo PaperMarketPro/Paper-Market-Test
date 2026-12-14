@@ -252,7 +252,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
         onChange={setActiveTab}
         fullWidth
         items={[
-          { key: 'saved', label: `Saved Strategies & Backtests (${strategies.length})` },
+          { key: 'saved', label: `Saved Strategies (${strategies.length})` },
           { key: 'create', label: 'Create New Strategy' },
         ]}
       />
@@ -279,7 +279,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
                 placeholder="Describe strategy in plain English (e.g. Buy when RSI < 35, Exit when RSI > 70)..."
-                className="flex-1 h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="w-full sm:flex-1 min-w-0 h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
               <Button
                 variant="primary"
@@ -305,7 +305,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                     setAiPrompt(p);
                     handleGenerateStrategyWithAI(p);
                   }}
-                  className="bg-[var(--bg-elevated)] hover:bg-[var(--brand-subtle)] hover:text-[var(--brand-primary)] disabled:opacity-50 text-[var(--text-secondary)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer"
+                  className="bg-[var(--bg-elevated)] hover:bg-[var(--brand-subtle)] hover:text-[var(--brand-primary)] disabled:opacity-50 text-[var(--text-secondary)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg text-xs text-left max-w-full transition-colors cursor-pointer"
                 >
                   {p}
                 </button>
@@ -313,10 +313,10 @@ export const StrategyBuilder: React.FC = React.memo(() => {
             </div>
 
             {aiError && (
-              <div className="flex items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-lg px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/30 text-[var(--status-bear)] rounded-lg px-3.5 py-2.5 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{aiError}</span>
+                  <span className="break-words">{aiError}</span>
                 </div>
                 <Button
                   type="button"
@@ -398,14 +398,14 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                 {entryConditions.map((cond) => (
                   <div
                     key={cond.id}
-                    className="flex items-center gap-2 bg-[var(--bg-input)] p-2 rounded-lg border border-[var(--border-subtle)] text-xs"
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-[var(--bg-input)] p-2 rounded-lg border border-[var(--border-subtle)] text-xs"
                   >
                     <select
                       value={cond.indicator}
                       onChange={(e) =>
                         handleUpdateCondition('entry', cond.id, { indicator: e.target.value as any })
                       }
-                      className="bg-transparent text-[var(--text-primary)] font-semibold focus:outline-none"
+                      className="bg-transparent text-[var(--text-primary)] font-semibold focus:outline-none shrink-0"
                     >
                       {INDICATORS.map((i) => (
                         <option key={i} value={i}>
@@ -418,7 +418,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                       onChange={(e) =>
                         handleUpdateCondition('entry', cond.id, { operator: e.target.value as any })
                       }
-                      className="bg-transparent text-[var(--text-secondary)] flex-1 focus:outline-none"
+                      className="bg-transparent text-[var(--text-secondary)] flex-1 min-w-[110px] focus:outline-none"
                     >
                       {OPERATORS.map((o) => (
                         <option key={o} value={o}>
@@ -426,27 +426,29 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="number"
-                      value={cond.value ?? 20}
-                      onChange={(e) =>
-                        handleUpdateCondition('entry', cond.id, {
-                          value: parseFloat(e.target.value) || 0,
-                          compareWith: 'value',
-                        })
-                      }
-                      className="w-16 h-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-2 text-center font-mono tabular-nums text-[var(--text-primary)]"
-                    />
-                    {entryConditions.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCondition('entry', cond.id)}
-                        aria-label="Remove entry condition"
-                        className="text-[var(--status-bear)] hover:opacity-80 p-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="number"
+                        value={cond.value ?? 20}
+                        onChange={(e) =>
+                          handleUpdateCondition('entry', cond.id, {
+                            value: parseFloat(e.target.value) || 0,
+                            compareWith: 'value',
+                          })
+                        }
+                        className="w-16 h-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-2 text-center font-mono tabular-nums text-[var(--text-primary)]"
+                      />
+                      {entryConditions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCondition('entry', cond.id)}
+                          aria-label="Remove entry condition"
+                          className="text-[var(--status-bear)] hover:opacity-80 p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -470,14 +472,14 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                 {exitConditions.map((cond) => (
                   <div
                     key={cond.id}
-                    className="flex items-center gap-2 bg-[var(--bg-input)] p-2 rounded-lg border border-[var(--border-subtle)] text-xs"
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-[var(--bg-input)] p-2 rounded-lg border border-[var(--border-subtle)] text-xs"
                   >
                     <select
                       value={cond.indicator}
                       onChange={(e) =>
                         handleUpdateCondition('exit', cond.id, { indicator: e.target.value as any })
                       }
-                      className="bg-transparent text-[var(--text-primary)] font-semibold focus:outline-none"
+                      className="bg-transparent text-[var(--text-primary)] font-semibold focus:outline-none shrink-0"
                     >
                       {INDICATORS.map((i) => (
                         <option key={i} value={i}>
@@ -490,7 +492,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                       onChange={(e) =>
                         handleUpdateCondition('exit', cond.id, { operator: e.target.value as any })
                       }
-                      className="bg-transparent text-[var(--text-secondary)] flex-1 focus:outline-none"
+                      className="bg-transparent text-[var(--text-secondary)] flex-1 min-w-[110px] focus:outline-none"
                     >
                       {OPERATORS.map((o) => (
                         <option key={o} value={o}>
@@ -498,27 +500,29 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="number"
-                      value={cond.value ?? 70}
-                      onChange={(e) =>
-                        handleUpdateCondition('exit', cond.id, {
-                          value: parseFloat(e.target.value) || 0,
-                          compareWith: 'value',
-                        })
-                      }
-                      className="w-16 h-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-2 text-center font-mono tabular-nums text-[var(--text-primary)]"
-                    />
-                    {exitConditions.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCondition('exit', cond.id)}
-                        aria-label="Remove exit condition"
-                        className="text-[var(--status-bear)] hover:opacity-80 p-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="number"
+                        value={cond.value ?? 70}
+                        onChange={(e) =>
+                          handleUpdateCondition('exit', cond.id, {
+                            value: parseFloat(e.target.value) || 0,
+                            compareWith: 'value',
+                          })
+                        }
+                        className="w-16 h-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-2 text-center font-mono tabular-nums text-[var(--text-primary)]"
+                      />
+                      {exitConditions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCondition('exit', cond.id)}
+                          aria-label="Remove exit condition"
+                          className="text-[var(--status-bear)] hover:opacity-80 p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -568,13 +572,14 @@ export const StrategyBuilder: React.FC = React.memo(() => {
           </Panel>
 
           <div className="flex flex-col sm:flex-row gap-3">
-            <Button type="submit" variant="primary" size="lg" className="flex-1">
-              <Play className="w-4 h-4 fill-current" />
+            <Button type="submit" variant="primary" size="lg" className="w-full sm:flex-1">
+              <Play className="w-4 h-4 fill-current shrink-0" />
               <span>Save &amp; Run Backtest</span>
             </Button>
             <Button
               variant="secondary"
               size="lg"
+              className="w-full sm:w-auto"
               onClick={(e) => handleSaveStrategy(e, false)}
             >
               Save Only
@@ -663,13 +668,13 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5">{s.description}</p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap max-w-full">
                     <select
                       value={targetSymbols[s.id] || results?.testedSymbol || 'NIFTY 50'}
                       onChange={(e) =>
                         setTargetSymbols({ ...targetSymbols, [s.id]: e.target.value })
                       }
-                      className="h-9 bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold rounded-lg px-2.5 focus:outline-none focus:border-[var(--brand-primary)]"
+                      className="h-9 max-w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold rounded-lg px-2.5 focus:outline-none focus:border-[var(--brand-primary)]"
                     >
                       {TARGET_ASSETS.map((asset) => (
                         <option key={asset.symbol} value={asset.symbol}>
@@ -897,6 +902,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                           <Button
                             variant="primary"
                             size="sm"
+                            className="max-w-full"
                             onClick={() =>
                               handleApplyAiOptimization(
                                 s,
@@ -905,8 +911,8 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                               )
                             }
                           >
-                            <Zap className="w-3.5 h-3.5" />
-                            <span>
+                            <Zap className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">
                               Apply Tuning (SL {results.aiOptimization.suggestedStopLoss}% / TP{' '}
                               {results.aiOptimization.suggestedTakeProfit}%)
                             </span>
@@ -997,7 +1003,7 @@ export const StrategyBuilder: React.FC = React.memo(() => {
                 )}
 
                 {/* Auto-Trade Footer */}
-                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs text-[var(--text-secondary)]">
                     Paper Auto-Execution on Live Ticks
                   </span>

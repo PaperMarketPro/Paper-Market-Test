@@ -189,14 +189,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <Button
               variant="secondary"
               size="md"
               onClick={() => setIsSearchOpen(true)}
               className="flex-1 sm:flex-none"
             >
-              <Search className="w-4 h-4 text-[var(--brand-primary)]" />
+              <Search className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
               <span>Search Instrument</span>
             </Button>
             <Button
@@ -293,7 +293,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Open Positions (2 cols) */}
         <Panel padding="md" className="lg:col-span-2 space-y-4">
-          <div className="flex justify-between items-center border-b border-[var(--border-subtle)] pb-3 gap-2">
+          <div className="flex flex-wrap justify-between items-center border-b border-[var(--border-subtle)] pb-3 gap-2">
             <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
               <Briefcase className="w-4 h-4 text-[var(--brand-primary)]" />
               <span>Active Positions ({openPositions.length})</span>
@@ -312,7 +312,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ onNavigate }) =
               title="No active positions"
               description="Explore stocks or derivatives to open your first simulated market position."
               action={
-                <div className="flex items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button variant="primary" size="sm" onClick={() => onNavigate('equity')}>
                     Browse Stocks
                   </Button>

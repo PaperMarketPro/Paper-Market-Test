@@ -270,11 +270,11 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
                 <label className="text-xs font-medium text-[var(--text-secondary)] block">
                   Quantity
                 </label>
-                <div className="flex h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-1 items-center justify-between">
+                <div className="flex h-10 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-1 items-center justify-between gap-1">
                   <button
                     type="button"
                     onClick={() => handleQtyStep(-10)}
-                    className="w-8 h-8 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold cursor-pointer"
+                    className="w-8 h-8 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold cursor-pointer shrink-0"
                   >
                     -
                   </button>
@@ -283,12 +283,12 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
                     min="1"
                     value={qty}
                     onChange={(e) => setQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                    className="w-16 text-center bg-transparent font-semibold text-sm text-[var(--text-primary)] font-mono tabular-nums focus:outline-none"
+                    className="flex-1 min-w-0 text-center bg-transparent font-semibold text-sm text-[var(--text-primary)] font-mono tabular-nums focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => handleQtyStep(10)}
-                    className="w-8 h-8 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold cursor-pointer"
+                    className="w-8 h-8 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold cursor-pointer shrink-0"
                   >
                     +
                   </button>
@@ -341,21 +341,21 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
 
             {/* Order Summary */}
             <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg p-3.5 space-y-2 text-xs">
-              <div className="flex justify-between text-[var(--text-secondary)]">
+              <div className="flex justify-between gap-2 text-[var(--text-secondary)]">
                 <span>Order Value</span>
-                <span className="font-mono tabular-nums text-[var(--text-primary)] font-semibold">
+                <span className="font-mono tabular-nums text-[var(--text-primary)] font-semibold text-right">
                   {formatINR(marginRequired)}
                 </span>
               </div>
-              <div className="flex justify-between text-[var(--text-secondary)]">
+              <div className="flex justify-between gap-2 text-[var(--text-secondary)]">
                 <span>Simulated Brokerage &amp; Taxes</span>
-                <span className="font-mono tabular-nums text-[var(--status-bull)] font-semibold">
+                <span className="font-mono tabular-nums text-[var(--status-bull)] font-semibold text-right">
                   {formatINR(0)} (Paper Trading)
                 </span>
               </div>
-              <div className="flex justify-between font-semibold text-[var(--text-primary)] pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex justify-between gap-2 font-semibold text-[var(--text-primary)] pt-2 border-t border-[var(--border-subtle)]">
                 <span>Cash Needed</span>
-                <span className="font-mono tabular-nums">{formatINR(marginRequired)}</span>
+                <span className="font-mono tabular-nums text-right">{formatINR(marginRequired)}</span>
               </div>
             </div>
 
@@ -372,9 +372,11 @@ export const TradeScreen: React.FC<TradeScreenProps> = React.memo(({ onSuccess }
               size="lg"
               fullWidth
             >
-              {isTradingBlocked
-                ? 'Markets Closed'
-                : `Place ${direction} Order (${formatINR(marginRequired, { decimals: 0 })})`}
+              <span className="truncate">
+                {isTradingBlocked
+                  ? 'Markets Closed'
+                  : `Place ${direction} Order (${formatINR(marginRequired, { decimals: 0 })})`}
+              </span>
             </Button>
           </form>
         </Panel>

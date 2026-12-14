@@ -891,7 +891,7 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
             </Panel>
           ) : (
             <div className="space-y-4">
-              <div className="flex justify-between items-center bg-[var(--brand-subtle)] border border-[var(--border-subtle)] p-3 rounded-lg gap-3">
+              <div className="flex flex-wrap justify-between items-center bg-[var(--brand-subtle)] border border-[var(--border-subtle)] p-3 rounded-lg gap-3">
                 <span className="text-xs font-semibold text-[var(--brand-primary)]">
                   Options Chain Active
                 </span>
@@ -981,7 +981,7 @@ export const Markets: React.FC<MarketsProps> = React.memo(({ onNavigate, mode })
                 </div>
               </div>
 
-              <Panel padding="sm" className="flex justify-between items-center gap-3">
+              <Panel padding="sm" className="flex flex-wrap justify-between items-center gap-3">
                 <div className="space-y-0.5">
                   <span className="font-mono text-xs font-medium text-[var(--text-secondary)] block">
                     {selectedOptionIndex} Spot Price
