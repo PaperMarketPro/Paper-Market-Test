@@ -4,8 +4,7 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
-import admin from "firebase-admin";
-import { getApps, getApp } from "firebase-admin/app";
+import { getApps, getApp, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 
 export interface AuthenticatedAiUser {
@@ -24,7 +23,7 @@ function getFirebaseAuthInstance() {
   try {
     const app = getApps().length
       ? getApp()
-      : admin.initializeApp({ projectId: FIREBASE_PROJECT_ID });
+      : initializeApp({ projectId: FIREBASE_PROJECT_ID });
     return getAuth(app);
   } catch {
     return null;
@@ -173,9 +172,16 @@ export function aiRateAndConcurrencyLimit(
   }
 
   let released = false;
+  const safetyTimer = setTimeout(() => {
+    if (!released) {
+      released = true;
+      inFlightRequests.delete(flightKey);
+    }
+  }, 65_000);
   const release = () => {
     if (!released) {
       released = true;
+      clearTimeout(safetyTimer);
       inFlightRequests.delete(flightKey);
     }
   };

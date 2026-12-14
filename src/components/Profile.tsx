@@ -391,20 +391,37 @@ export const Profile: React.FC<ProfileProps> = React.memo(
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <span className="text-xs font-mono text-[var(--text-secondary)]">
-                    Account: <strong className="text-[var(--text-primary)]">4UAPW6</strong>
+                    Account:{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {upstoxStatus.user?.userId || 'Not Linked'}
+                    </strong>
                   </span>
                   <span
                     className={`text-xs font-semibold flex items-center gap-1 ${
                       upstoxStatus.isRealUpstox
                         ? 'text-[var(--status-bull)]'
+                        : upstoxStatus.tokenStatus === 'expired'
+                        ? 'text-[var(--status-bear)]'
                         : 'text-[var(--status-warn)]'
                     }`}
                   >
                     <CheckCircle className="w-3.5 h-3.5" />
-                    {upstoxStatus.isRealUpstox ? 'Live Feed' : 'Standby'}
+                    {upstoxStatus.isRealUpstox
+                      ? upstoxStatus.wsConnected
+                        ? 'Live Feed (WS)'
+                        : 'Live Quotes (REST)'
+                      : upstoxStatus.tokenStatus === 'expired'
+                      ? 'Token Expired'
+                      : 'Disconnected'}
                   </span>
                 </div>
               </div>
+
+              {!upstoxStatus.isRealUpstox && upstoxStatus.errorReason && (
+                <p className="text-xs text-[var(--status-bear)] bg-[var(--status-bear-bg)] border border-[var(--status-bear)]/20 rounded-lg px-3 py-2">
+                  {upstoxStatus.errorReason}
+                </p>
+              )}
 
               <div className="pt-3 border-t border-[var(--border-subtle)]">
                 <label className="text-xs font-medium text-[var(--text-secondary)] block mb-1.5">

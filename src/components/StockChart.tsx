@@ -108,6 +108,7 @@ const StockChartBase: React.FC<StockChartProps> = ({
   const [bbPeriod, setBbPeriod] = useState<number>(20);
 
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [candleSource, setCandleSource] = useState<'live' | 'fallback'>('live');
   const containerRef = useRef<HTMLDivElement>(null);
   const previousAssetPrice = useRef<number>(activeAsset.ltp);
   const previousAssetSymbol = useRef<string>(activeAsset.symbol);
@@ -168,6 +169,7 @@ const StockChartBase: React.FC<StockChartProps> = ({
         }
         if (data.success && data.candles && data.candles.length > 0) {
           if (isMounted) {
+            setCandleSource('live');
             setCandles(computeIndicators(data.candles));
             previousAssetPrice.current = ltp;
             previousAssetSymbol.current = symbol;
@@ -175,10 +177,11 @@ const StockChartBase: React.FC<StockChartProps> = ({
           return;
         }
       } catch (err) {
-        console.warn('Using simulation fallback for candle history:', err);
+        console.warn('Using reference history fallback for chart candles:', err);
       }
 
       if (!isMounted) return;
+      setCandleSource('fallback');
 
       const timeframeConfig: Record<Timeframe, { seedOffset: number; varianceMultiplier: number }> =
         {
@@ -307,7 +310,6 @@ const StockChartBase: React.FC<StockChartProps> = ({
         updatedLast.close = currentLtp;
         if (currentLtp > updatedLast.high) updatedLast.high = currentLtp;
         if (currentLtp < updatedLast.low) updatedLast.low = currentLtp;
-        updatedLast.volume = updatedLast.volume + Math.round(Math.random() * 500);
 
         updated[updated.length - 1] = updatedLast;
 
@@ -350,6 +352,15 @@ const StockChartBase: React.FC<StockChartProps> = ({
                 }`}
               >
                 {formatPercent(activeChange)}
+              </span>
+              <span
+                className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
+                  candleSource === 'live'
+                    ? 'text-[var(--status-bull)] bg-[var(--status-bull-bg)] border-[var(--status-bull)]/20'
+                    : 'text-[var(--text-secondary)] bg-[var(--bg-elevated)] border-[var(--border-subtle)]'
+                }`}
+              >
+                {candleSource === 'live' ? 'Upstox Candles' : 'Reference Candles'}
               </span>
             </div>
           </div>

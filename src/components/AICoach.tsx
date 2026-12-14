@@ -86,7 +86,7 @@ export const AICoach: React.FC = React.memo(() => {
           updateInsights(data.insights);
         }
       } else {
-        throw new Error(data.error || 'Unable to refresh scorecard right now.');
+        throw new Error(data.error || `Unable to refresh scorecard right now (HTTP ${res.status}).`);
       }
     } catch (err: any) {
       setScorecardError(err?.message || 'Scorecard analysis failed. Please try again.');
@@ -115,6 +115,64 @@ export const AICoach: React.FC = React.memo(() => {
     setIsChatLoading(true);
     let streamingBubbleAdded = false;
 
+    const historyPayload = (isRetry ? priorHistory.slice(0, -1) : priorHistory).map((h) => ({
+      role: h.role,
+      content: h.text,
+    }));
+
+    const buildErrorFromHttp = async (response: Response): Promise<Error> => {
+      const errText = await response.text().catch(() => '');
+      let errJson: any = {};
+      try {
+        errJson = JSON.parse(errText);
+      } catch (_) {}
+      if (errJson?.error && typeof errJson.error === 'string') {
+        return new Error(errJson.error);
+      }
+      if (response.status === 504) {
+        return new Error('AI Coach request timed out on the server. Please retry.');
+      }
+      if (response.status === 503) {
+        return new Error('AI Coach service is temporarily unavailable or unconfigured on the server.');
+      }
+      if (response.status === 404 || response.status === 405) {
+        return new Error('AI Coach API endpoint could not be reached on this deployment.');
+      }
+      return new Error(`Failed to get a response from AI Coach (HTTP ${response.status}).`);
+    };
+
+    const requestJsonFallback = async (headers: Record<string, string>) => {
+      const fallbackRes = await fetch(getApiUrl('/api/coach/chat'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          message: textToSend,
+          history: historyPayload,
+          llmConfig: user?.llmConfig,
+          cognitiveRules,
+          journals,
+          positions,
+          stream: false,
+        }),
+      });
+      if (!fallbackRes.ok) {
+        throw await buildErrorFromHttp(fallbackRes);
+      }
+      const data = await fallbackRes.json().catch(() => null);
+      if (data?.text && typeof data.text === 'string' && data.text.trim()) {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            text: data.text,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return;
+      }
+      throw new Error(data?.error || 'AI Coach returned an empty response. Please retry.');
+    };
+
     try {
       const headers = await getAiRequestHeaders();
       const response = await fetch(getApiUrl('/api/coach/chat'), {
@@ -122,10 +180,7 @@ export const AICoach: React.FC = React.memo(() => {
         headers,
         body: JSON.stringify({
           message: textToSend,
-          history: (isRetry ? priorHistory.slice(0, -1) : priorHistory).map((h) => ({
-            role: h.role,
-            content: h.text,
-          })),
+          history: historyPayload,
           llmConfig: user?.llmConfig,
           cognitiveRules,
           journals,
@@ -137,12 +192,7 @@ export const AICoach: React.FC = React.memo(() => {
       const contentType = response.headers.get('content-type') || '';
 
       if (!response.ok) {
-        const errText = await response.text();
-        let errJson: any = {};
-        try {
-          errJson = JSON.parse(errText);
-        } catch (_) {}
-        throw new Error(errJson.error || 'Failed to get a response from AI Coach.');
+        throw await buildErrorFromHttp(response);
       }
 
       if (contentType.includes('text/event-stream') && response.body) {
@@ -152,69 +202,78 @@ export const AICoach: React.FC = React.memo(() => {
         let accumulated = '';
         const replyTs = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
 
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
 
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line || !line.startsWith('data:')) continue;
-            const payload = line.slice(5).trim();
-            if (!payload) continue;
-            try {
-              const evt = JSON.parse(payload);
-              if (evt.error) {
-                throw new Error(evt.error);
-              }
-              if (typeof evt.delta === 'string' && evt.delta.length > 0) {
-                accumulated += evt.delta;
-                if (!streamingBubbleAdded) {
-                  streamingBubbleAdded = true;
-                  setChatHistory((prev) => [
-                    ...prev,
-                    { role: 'assistant', text: accumulated, timestamp: replyTs },
-                  ]);
-                } else {
-                  setChatHistory((prev) => {
-                    const next = [...prev];
-                    if (next.length > 0 && next[next.length - 1].role === 'assistant') {
-                      next[next.length - 1] = { ...next[next.length - 1], text: accumulated };
-                    }
-                    return next;
-                  });
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line || line.startsWith(':') || !line.startsWith('data:')) continue;
+              const payload = line.slice(5).trim();
+              if (!payload) continue;
+              try {
+                const evt = JSON.parse(payload);
+                if (evt.error) {
+                  throw new Error(evt.error);
                 }
-              } else if (evt.done && typeof evt.text === 'string' && evt.text.trim()) {
-                accumulated = evt.text;
-                if (!streamingBubbleAdded) {
-                  streamingBubbleAdded = true;
-                  setChatHistory((prev) => [
-                    ...prev,
-                    { role: 'assistant', text: accumulated, timestamp: replyTs },
-                  ]);
-                } else {
-                  setChatHistory((prev) => {
-                    const next = [...prev];
-                    if (next.length > 0 && next[next.length - 1].role === 'assistant') {
-                      next[next.length - 1] = { ...next[next.length - 1], text: accumulated };
-                    }
-                    return next;
-                  });
+                if (typeof evt.delta === 'string' && evt.delta.length > 0) {
+                  accumulated += evt.delta;
+                  if (!streamingBubbleAdded) {
+                    streamingBubbleAdded = true;
+                    setChatHistory((prev) => [
+                      ...prev,
+                      { role: 'assistant', text: accumulated, timestamp: replyTs },
+                    ]);
+                  } else {
+                    setChatHistory((prev) => {
+                      const next = [...prev];
+                      if (next.length > 0 && next[next.length - 1].role === 'assistant') {
+                        next[next.length - 1] = { ...next[next.length - 1], text: accumulated };
+                      }
+                      return next;
+                    });
+                  }
+                } else if (evt.done && typeof evt.text === 'string' && evt.text.trim()) {
+                  accumulated = evt.text;
+                  if (!streamingBubbleAdded) {
+                    streamingBubbleAdded = true;
+                    setChatHistory((prev) => [
+                      ...prev,
+                      { role: 'assistant', text: accumulated, timestamp: replyTs },
+                    ]);
+                  } else {
+                    setChatHistory((prev) => {
+                      const next = [...prev];
+                      if (next.length > 0 && next[next.length - 1].role === 'assistant') {
+                        next[next.length - 1] = { ...next[next.length - 1], text: accumulated };
+                      }
+                      return next;
+                    });
+                  }
                 }
-              }
-            } catch (parseErr: any) {
-              if (parseErr instanceof Error && parseErr.message && !parseErr.message.includes('JSON')) {
-                throw parseErr;
+              } catch (parseErr: any) {
+                if (parseErr instanceof Error && parseErr.message && !parseErr.message.includes('JSON')) {
+                  throw parseErr;
+                }
               }
             }
           }
+        } catch (streamReadErr: any) {
+          if (!accumulated.trim()) {
+            await requestJsonFallback(headers);
+            return;
+          }
+          throw streamReadErr;
         }
 
         if (!accumulated.trim()) {
-          throw new Error('AI Coach returned an empty response. Please retry.');
+          await requestJsonFallback(headers);
+          return;
         }
       } else {
         const responseText = await response.text();

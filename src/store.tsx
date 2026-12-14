@@ -79,6 +79,9 @@ export interface UpstoxStatusType {
   config: any;
   isRealUpstox?: boolean;
   wsConnectionState?: WSConnectionState;
+  transport?: 'websocket' | 'rest-polling' | 'none';
+  tokenStatus?: 'valid' | 'expired' | 'missing' | 'error';
+  errorReason?: string;
   isStale?: boolean;
   lastTickTime?: number;
 }
@@ -778,12 +781,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Upstox integration state
   const [upstoxStatus, setUpstoxStatus] = useState<UpstoxStatusType>({
-    connected: true,
-    wsConnected: true,
-    user: { email: "pro_feed_user@papermarket.local", userName: "Pro Feed Session", userId: "PRO_USER" },
+    connected: false,
+    wsConnected: false,
+    user: null,
     config: null,
     isRealUpstox: false,
-    wsConnectionState: 'CONNECTING',
+    wsConnectionState: 'DISCONNECTED',
+    transport: 'none',
+    tokenStatus: 'missing',
     isStale: false
   });
 
@@ -833,24 +838,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await fetch(getApiUrl('/api/integrations/upstox/ltp'), { headers });
       if (res.ok) {
         const json = await res.json();
-        if (json.success && json.prices) {
-          const prices = json.prices as Record<string, number>;
+        const priceEntries = json.prices ? Object.entries(json.prices as Record<string, number>) : [];
+        if (json.success && !json.fallback && priceEntries.length > 0) {
+          const quotes = (json.quotes || {}) as Record<string, { ltp?: number; high?: number; low?: number; change?: number }>;
           lastRealTickTimestampRef.current = Date.now();
-          Object.entries(prices).forEach(([symbol, ltp]) => {
-            if (ltp > 0) {
-              pendingTicksRef.current[symbol] = { ltp, isSim: false };
+          priceEntries.forEach(([symbol, ltp]) => {
+            const q = quotes[symbol];
+            const effectiveLtp = q?.ltp ?? ltp;
+            if (effectiveLtp > 0) {
+              pendingTicksRef.current[symbol] = {
+                ltp: effectiveLtp,
+                high: q?.high,
+                low: q?.low,
+                change: q?.change,
+                isSim: false,
+                isReal: true
+              };
             }
           });
           setUpstoxStatus(prev => ({
             ...prev,
             connected: true,
-            isRealUpstox: !json.fallback,
-            isStale: false
+            isRealUpstox: true,
+            transport: json.transport || prev.transport || 'rest-polling',
+            tokenStatus: 'valid',
+            errorReason: undefined,
+            isStale: false,
+            lastTickTime: Date.now()
+          }));
+        } else {
+          const reason = json.reason === 'TOKEN_EXPIRED' ? 'expired' : (json.reason === 'NO_TOKEN' ? 'missing' : 'error');
+          setUpstoxStatus(prev => ({
+            ...prev,
+            connected: false,
+            isRealUpstox: false,
+            transport: 'none',
+            tokenStatus: reason,
+            errorReason: json.error || prev.errorReason,
+            isStale: true
           }));
         }
+      } else {
+        setUpstoxStatus(prev => ({
+          ...prev,
+          connected: false,
+          isRealUpstox: false,
+          isStale: true
+        }));
       }
     } catch (_) {
-      // Ignore network errors in background polling
+      setUpstoxStatus(prev => ({
+        ...prev,
+        isStale: Date.now() - lastRealTickTimestampRef.current > 30000
+      }));
     } finally {
       isFetchingLtpRef.current = false;
     }
@@ -875,7 +915,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           user: data.user || null,
           config: data.config || null,
           isRealUpstox: !!data.isRealUpstox,
-          wsConnectionState: data.wsConnected ? 'CONNECTED' : (data.connected ? 'CONNECTING' : 'DISCONNECTED'),
+          wsConnectionState: data.wsConnected ? 'CONNECTED' : 'DISCONNECTED',
+          transport: data.transport || (data.wsConnected ? 'websocket' : (data.isRealUpstox ? 'rest-polling' : 'none')),
+          tokenStatus: data.tokenStatus || (data.isRealUpstox ? 'valid' : 'missing'),
+          errorReason: data.errorReason,
           isStale: !!data.isStale
         });
       }
@@ -897,7 +940,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         config: null,
         isRealUpstox: false,
         wsConnectionState: 'DISCONNECTED',
-        isStale: false
+        transport: 'none',
+        tokenStatus: 'missing',
+        isStale: true
       });
       await fetch(getApiUrl('/api/integrations/upstox/disconnect'), { method: 'POST' });
       await refreshUpstoxStatus();
@@ -910,11 +955,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const connectUpstoxManually = async (token: string): Promise<{ success: boolean; error?: string }> => {
     try {
       const trimmed = (token || '').trim();
-      if (trimmed.length > 15) {
-        localStorage.setItem('upstox_user_access_token', trimmed);
-        document.cookie = `upstox_token=${encodeURIComponent(trimmed)}; path=/; max-age=2592000; SameSite=Lax; Secure`;
+      if (trimmed.length < 15) {
+        return { success: false, error: 'Please paste a valid Upstox access token or authorization code.' };
       }
-      
+
       const res = await fetch(getApiUrl('/api/integrations/upstox/connect-manual'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -926,39 +970,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try { data = JSON.parse(resText); } catch (_) {}
 
       if (res.ok && data.success) {
-        if (data.token) {
-          localStorage.setItem('upstox_user_access_token', data.token);
-          document.cookie = `upstox_token=${encodeURIComponent(data.token)}; path=/; max-age=2592000; SameSite=Lax; Secure`;
-        }
+        const verifiedToken = (data.token && typeof data.token === 'string' && data.token.trim().length > 15)
+          ? data.token.trim()
+          : trimmed;
+        localStorage.setItem('upstox_user_access_token', verifiedToken);
+        document.cookie = `upstox_token=${encodeURIComponent(verifiedToken)}; path=/; max-age=2592000; SameSite=Lax; Secure`;
         await refreshUpstoxStatus();
-        fetchRealUpstoxLtp();
-        pushNotification('Feed Linked!', `Successfully connected using Analytics Access Token.`, 'badge');
+        await fetchRealUpstoxLtp();
+        pushNotification('Feed Linked!', `Successfully verified and connected Upstox Access Token.`, 'badge');
         return { success: true };
-      } else {
-        // If server returned an explicit API error message
-        if (data.error && typeof data.error === 'string') {
-          return { success: false, error: data.error };
-        }
-        
-        // Otherwise, fallback to saved local token connection
-        if (trimmed.length >= 15) {
-          await refreshUpstoxStatus();
-          fetchRealUpstoxLtp();
-          pushNotification('Live Session Activated!', 'Connected to live market feed with stored token.', 'badge');
-          return { success: true };
-        }
-        
-        return { success: false, error: "Failed to link token. Please check your Access Token format." };
       }
+
+      return {
+        success: false,
+        error: data?.error || `Failed to verify Upstox token (HTTP ${res.status}).`
+      };
     } catch (e: any) {
       console.warn("Failed to manually connect feed:", e);
-      const trimmed = (token || '').trim();
-      if (trimmed.length >= 15) {
-        await refreshUpstoxStatus();
-        pushNotification('Live Session Activated!', 'Connected to live market feed with stored token.', 'badge');
-        return { success: true };
-      }
-      return { success: false, error: e.message || "Network error occurred." };
+      return { success: false, error: e?.message || "Network error while verifying Upstox token." };
     }
   };
 
@@ -989,12 +1018,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     fetchRealUpstoxLtp();
-    // In serverless deployment (Vercel) or when WS is not connected, poll rapidly at 1.5s cadence using Edge Caching.
-    // When WebSocket is connected, poll at a conservative 10s cadence as a background health check.
-    const pollInterval = (!isDirectWsSupported() || !upstoxStatus.wsConnected) ? 1500 : 10000;
-    const interval = setInterval(fetchRealUpstoxLtp, pollInterval);
-    return () => clearInterval(interval);
-  }, [fetchRealUpstoxLtp, upstoxStatus.wsConnected]);
+    const isUnauthenticated = upstoxStatus.tokenStatus === 'missing' || upstoxStatus.tokenStatus === 'expired';
+    // Adaptive polling: 1.8s for live REST quotes when WS is unavailable, 10s background check when WS active, 15s when unauthenticated
+    const pollInterval = isUnauthenticated
+      ? 15000
+      : (!isDirectWsSupported() || !upstoxStatus.wsConnected)
+      ? 1800
+      : 10000;
+
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      fetchRealUpstoxLtp();
+    }, pollInterval);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchRealUpstoxLtp();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [fetchRealUpstoxLtp, upstoxStatus.wsConnected, upstoxStatus.tokenStatus]);
 
   // Listen for success messages from OAuth popup
   useEffect(() => {
@@ -1201,12 +1248,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const wsUrl = getWsUrl();
         if (!wsUrl || !isDirectWsSupported()) {
           // On Vercel / serverless host without dedicated WS daemon:
-          // Cleanly use adaptive edge polling without failing WebSocket handshakes
+          // REST polling drives live quotes cleanly; do not report a fake WebSocket connection.
           setUpstoxStatus(prev => ({
             ...prev,
-            connected: true,
             wsConnected: false,
-            wsConnectionState: 'CONNECTED',
+            wsConnectionState: 'DISCONNECTED',
           }));
           return;
         }
@@ -1215,45 +1261,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         ws.onopen = () => {
           reconnectAttempts = 0;
-          if (fallbackInterval) {
-            clearInterval(fallbackInterval);
-            fallbackInterval = null;
-          }
           refreshUpstoxStatus();
         };
 
         ws.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
-            if (data.type === 'TICK' && data.symbol && data.ltp) {
+            if (data.type === 'TICK' && data.symbol && data.ltp && data.isReal !== false) {
               lastRealTickTimestampRef.current = Date.now();
               pendingTicksRef.current[data.symbol] = {
                 ltp: data.ltp,
                 high: data.high,
                 low: data.low,
                 change: data.change,
-                isSim: false
+                isSim: false,
+                isReal: true
               };
             } else if (data.type === 'SNAPSHOT' && Array.isArray(data.ticks)) {
-              lastRealTickTimestampRef.current = Date.now();
-              data.ticks.forEach((t: any) => {
-                if (t.symbol && t.ltp) {
+              const realTicks = data.ticks.filter((t: any) => t.symbol && t.ltp && t.isReal !== false);
+              if (realTicks.length > 0) {
+                lastRealTickTimestampRef.current = Date.now();
+                realTicks.forEach((t: any) => {
                   pendingTicksRef.current[t.symbol] = {
                     ltp: t.ltp,
                     high: t.high,
                     low: t.low,
                     change: t.change,
-                    isSim: false
+                    isSim: false,
+                    isReal: true
                   };
-                }
-              });
+                });
+              }
             } else if (data.type === 'STATUS') {
               setUpstoxStatus(prev => ({
                 ...prev,
                 connected: !!data.connected,
                 wsConnected: !!data.connected,
                 isRealUpstox: !!data.isRealUpstox,
-                wsConnectionState: data.connected ? 'CONNECTED' : 'CONNECTING',
+                wsConnectionState: data.connected ? 'CONNECTED' : 'DISCONNECTED',
                 isStale: !!data.isStale,
                 user: data.user || prev.user
               }));
@@ -1262,59 +1307,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         ws.onerror = () => {
-          if (!fallbackInterval) startFallbackSimulation();
+          setUpstoxStatus(prev => ({
+            ...prev,
+            wsConnected: false,
+            wsConnectionState: 'DISCONNECTED',
+          }));
         };
 
         ws.onclose = () => {
           reconnectAttempts++;
           if (reconnectAttempts > 8) {
-            // Stop infinite reconnect storm on unsupported hosts
             setUpstoxStatus(prev => ({
               ...prev,
               wsConnected: false,
-              wsConnectionState: 'CONNECTED',
+              wsConnectionState: 'DISCONNECTED',
             }));
             return;
           }
           const delay = Math.min(10000, 1000 * Math.pow(1.5, reconnectAttempts));
           reconnectTimeout = setTimeout(connectClientWs, delay);
-          if (!fallbackInterval) startFallbackSimulation();
         };
       } catch (_) {
-        if (!fallbackInterval) startFallbackSimulation();
+        setUpstoxStatus(prev => ({
+          ...prev,
+          wsConnected: false,
+          wsConnectionState: 'DISCONNECTED',
+        }));
       }
-    };
-
-    const startFallbackSimulation = () => {
-      if (fallbackInterval) return;
-      fallbackInterval = setInterval(() => {
-        // If live real Upstox market ticks have arrived recently (< 25 seconds), do NOT inject artificial simulated ticks!
-        if (Date.now() - lastRealTickTimestampRef.current < 25000) {
-          return;
-        }
-
-        const all = instrumentsRef.current;
-        if (!all || all.length === 0) return;
-
-        // 1. Always tick benchmark/top active instruments (first 25 in list)
-        const activeCount = Math.min(25, all.length);
-        for (let i = 0; i < activeCount; i++) {
-          pendingTicksRef.current[all[i].symbol] = { isSim: true };
-        }
-
-        // 2. Always tick currently selected asset if set
-        if (selectedAssetSymbolRef.current) {
-          pendingTicksRef.current[selectedAssetSymbolRef.current] = { isSim: true };
-        }
-
-        // 3. Tick 10 random stocks from the remaining 1000+ instruments
-        if (all.length > activeCount) {
-          for (let r = 0; r < 10; r++) {
-            const idx = activeCount + Math.floor(Math.random() * (all.length - activeCount));
-            pendingTicksRef.current[all[idx].symbol] = { isSim: true };
-          }
-        }
-      }, 2000);
     };
 
     connectClientWs();

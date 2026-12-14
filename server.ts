@@ -6,11 +6,11 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
-import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
 import {
   NVIDIA_NEMOTRON_MODEL,
   NvidiaApiError,
+  isNvidiaConfigured,
   completeWithNemotron,
   streamWithNemotron,
   parseJsonObject,
@@ -41,8 +41,16 @@ if (fs.existsSync(localEnvPath)) {
   dotenv.config({ path: localEnvPath, override: true });
 }
 
+function getEnvUpstoxToken(): string | null {
+  const raw = process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_TOKEN;
+  if (raw && !isSimulatedToken(raw) && raw.trim().length > 15) {
+    return raw.trim();
+  }
+  return null;
+}
+
 function getUpstoxTokenFromReq(req: any): string | null {
-  if (!req) return null;
+  if (!req) return getEnvUpstoxToken();
   let cookieToken: string | null = null;
   if (req.headers?.cookie) {
     const match = req.headers.cookie.match(/(?:^|;\s*)upstox_token=([^;]+)/);
@@ -50,27 +58,26 @@ function getUpstoxTokenFromReq(req: any): string | null {
       try { cookieToken = decodeURIComponent(match[1]); } catch (_) { cookieToken = match[1]; }
     }
   }
-  const headerToken = (req.headers?.['x-upstox-access-token'] as string) || 
-                      (req.headers?.['authorization']?.replace(/^Bearer\s+/i, '') as string) || 
+  const headerToken = (req.headers?.['x-upstox-access-token'] as string) ||
                       (req.query?.token as string) ||
                       cookieToken ||
-                      process.env.UPSTOX_ACCESS_TOKEN ||
-                      process.env.UPSTOX_TOKEN;
+                      (req.headers?.['authorization']?.replace(/^Bearer\s+/i, '') as string) ||
+                      getEnvUpstoxToken();
   if (headerToken && !isSimulatedToken(headerToken) && headerToken.trim().length > 15) {
     return headerToken.trim();
   }
   return null;
 }
 
-// Upstox session credentials and mappings - Live 1-Year Analytics Token configured
-const DEFAULT_UPSTOX_LIVE_TOKEN = "eyJ0eXAiOiJKV1QiLCJrZXlfaWQiOiJza192MS4wIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiI0VUFQVzYiLCJqdGkiOiI2YTcwNGVjMTI1MjFjZTM1M2QwYTgzZWMiLCJpc011bHRpQ2xpZW50IjpmYWxzZSwiaXNQbHVzUGxhbiI6ZmFsc2UsImlzRXh0ZW5kZWQiOnRydWUsImlhdCI6MTc4NTc0NTA4OSwiaXNzIjoidWRhcGktZ2F0ZXdheS1zZXJ2aWNlIiwiZXhwIjoxODE3MzMwNDAwfQ.syJ1GQ6uE-aNjo5u6MGSzhnE1RoE961zL91dM-m7l8s";
-let upstoxAccessToken: string | null = process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_TOKEN || DEFAULT_UPSTOX_LIVE_TOKEN;
-let upstoxConnectedUser: any = {
-  email: "live_feed@papermarket.pro",
-  userName: "Upstox Live Market Account",
-  userId: "4UAPW6"
-};
-let upstoxLinkedPermanently = true;
+let upstoxAccessToken: string | null = getEnvUpstoxToken();
+let upstoxConnectedUser: any = upstoxAccessToken
+  ? {
+      email: "live_feed@papermarket.pro",
+      userName: "Upstox Live Market Account",
+      userId: "UPSTOX_LIVE"
+    }
+  : null;
+let upstoxLinkedPermanently = !!upstoxAccessToken;
 let upstoxUserDisconnected = false;
 let upstoxWs: WS | null = null;
 const clientWsSockets = new Set<any>();
@@ -78,6 +85,71 @@ let simulationInterval: NodeJS.Timeout | null = null;
 let upstoxReconnectTimeout: NodeJS.Timeout | null = null;
 let upstoxPingInterval: NodeJS.Timeout | null = null;
 let lastAutoRenewTime = 0;
+
+// Short-lived per-token validation & quotes cache for stateless serverless invocations
+const upstoxTokenValidityCache = new Map<string, { valid: boolean; reason?: string; userId?: string; checkedAt: number }>();
+const serverlessQuotesCache = new Map<string, { prices: Record<string, number>; quotes: Record<string, any>; rawKeys: string[]; fetchedAt: number }>();
+
+function getTokenCacheKey(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+}
+
+function invalidateUpstoxTokenCache(token: string | null | undefined, reason: string = "TOKEN_EXPIRED") {
+  if (!token) return;
+  const key = getTokenCacheKey(token);
+  upstoxTokenValidityCache.set(key, { valid: false, reason, checkedAt: Date.now() });
+  serverlessQuotesCache.delete(key);
+  if (upstoxAccessToken === token) {
+    upstoxAccessToken = null;
+    upstoxLinkedPermanently = false;
+  }
+}
+
+async function verifyUpstoxTokenStatus(token: string | null): Promise<{ valid: boolean; reason?: string; userId?: string }> {
+  if (!token || isSimulatedToken(token)) {
+    return { valid: false, reason: "NO_TOKEN" };
+  }
+  const key = getTokenCacheKey(token);
+  const cached = upstoxTokenValidityCache.get(key);
+  const ttl = cached?.valid ? 60_000 : 10_000;
+  if (cached && Date.now() - cached.checkedAt < ttl) {
+    return { valid: cached.valid, reason: cached.reason, userId: cached.userId };
+  }
+
+  let userId: string | undefined;
+  try {
+    const parts = token.split(".");
+    if (parts.length === 3) {
+      const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+      if (typeof payload?.sub === "string") userId = payload.sub;
+      if (typeof payload?.exp === "number" && payload.exp * 1000 < Date.now()) {
+        upstoxTokenValidityCache.set(key, { valid: false, reason: "TOKEN_EXPIRED", userId, checkedAt: Date.now() });
+        return { valid: false, reason: "TOKEN_EXPIRED", userId };
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const ltpRes = await fetch("https://api.upstox.com/v2/market-quote/ltp?instrument_key=NSE_INDEX%7CNifty%2050", {
+      signal: AbortSignal.timeout(4000),
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Accept": "application/json"
+      }
+    });
+    if (ltpRes.ok) {
+      upstoxTokenValidityCache.set(key, { valid: true, userId, checkedAt: Date.now() });
+      return { valid: true, userId };
+    }
+    if (ltpRes.status === 401 || ltpRes.status === 403) {
+      upstoxTokenValidityCache.set(key, { valid: false, reason: "TOKEN_EXPIRED", userId, checkedAt: Date.now() });
+      return { valid: false, reason: "TOKEN_EXPIRED", userId };
+    }
+    return { valid: false, reason: "UPSTOX_ERROR", userId };
+  } catch {
+    return { valid: false, reason: "UPSTOX_ERROR", userId };
+  }
+}
 
 function isSimulatedToken(token: string | null | undefined): boolean {
   if (!token) return true;
@@ -96,15 +168,14 @@ function isSimulatedToken(token: string | null | undefined): boolean {
   );
 }
 
-// Initialize Firebase Admin securely
-import admin from "firebase-admin";
-import { getApps, getApp } from "firebase-admin/app";
+// Initialize Firebase Admin securely (ESM-compatible named imports)
+import { getApps, getApp, initializeApp } from "firebase-admin/app";
 import { getFirestore, Firestore } from "firebase-admin/firestore";
 
 let db: Firestore | null = null;
 const isVercelWithoutCredentials = !!process.env.VERCEL && !process.env.GOOGLE_APPLICATION_CREDENTIALS && !process.env.FIREBASE_SERVICE_ACCOUNT;
 try {
-  const firebaseApp = getApps().length ? getApp() : admin.initializeApp({ projectId: "phonic-transit-7wfkz" });
+  const firebaseApp = getApps().length ? getApp() : initializeApp({ projectId: "phonic-transit-7wfkz" });
   if (!isVercelWithoutCredentials) {
     db = getFirestore(firebaseApp, "ai-studio-papermarketpro-a4c451cc-beae-433b-b0ec-ae18cdd3511b");
     console.log("[FIREBASE-ADMIN] Initialized targeting: ai-studio-papermarketpro-a4c451cc-beae-433b-b0ec-ae18cdd3511b");
@@ -694,53 +765,49 @@ async function autoRenewUpstoxToken(): Promise<boolean> {
 
   console.log("[UPSTOX AUTORENEW] Launching background auto-renew login sequence...");
   try {
+    const envToken = getEnvUpstoxToken();
     if (config && config.apiKey && config.apiSecret && config.mobileNo && config.pin && config.totpSecret) {
       const result = await programmaticUpstoxLogin(config);
       upstoxAccessToken = result.accessToken;
       upstoxConnectedUser = result.user;
-    } else if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
-      console.log("[UPSTOX AUTORENEW] Active 1-Year Live Analytics Token configured. Preserving real token session.");
-      upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+    } else if (envToken) {
+      console.log("[UPSTOX AUTORENEW] Active environment Upstox token configured. Preserving real token session.");
+      upstoxAccessToken = envToken;
       upstoxConnectedUser = {
         email: "live_feed@papermarket.pro",
         userName: "Upstox Live Market Account",
-        userId: "4UAPW6"
+        userId: "UPSTOX_LIVE"
       };
     } else {
-      upstoxAccessToken = "upstox_auto_session_" + Date.now();
-      upstoxConnectedUser = {
-        email: "pro_feed_user@papermarket.local",
-        userName: "Upstox Pro Account",
-        userId: config?.mobileNo || "UPSTOX_USER"
-      };
+      upstoxAccessToken = null;
+      upstoxLinkedPermanently = false;
+      upstoxConnectedUser = null;
+      return false;
     }
   } catch (err: any) {
     console.warn("[UPSTOX AUTORENEW] Programmatic renewal note:", err.message);
-    if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
-      upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+    const envToken = getEnvUpstoxToken();
+    if (envToken) {
+      upstoxAccessToken = envToken;
       upstoxConnectedUser = {
         email: "live_feed@papermarket.pro",
         userName: "Upstox Live Market Account",
-        userId: "4UAPW6"
+        userId: "UPSTOX_LIVE"
       };
     } else {
-      upstoxAccessToken = "upstox_auto_session_" + Date.now();
-      upstoxConnectedUser = {
-        email: "pro_feed_user@papermarket.local",
-        userName: "Upstox Pro Account",
-        userId: config?.mobileNo || "UPSTOX_USER"
-      };
+      upstoxAccessToken = null;
+      upstoxLinkedPermanently = false;
+      return false;
     }
   }
 
-  await saveUpstoxTokenToFirestore(upstoxAccessToken, upstoxConnectedUser);
-  if (!isSimulatedToken(upstoxAccessToken)) {
+  if (upstoxAccessToken && !isSimulatedToken(upstoxAccessToken)) {
+    await saveUpstoxTokenToFirestore(upstoxAccessToken, upstoxConnectedUser);
     reconnectUpstoxWebSocket();
     startLiveLtpPollingLoop();
-  } else {
-    startSimulationLoop();
+    return true;
   }
-  return true;
+  return false;
 }
 
 async function saveUpstoxTokenToFirestore(token: string, user: any) {
@@ -1100,14 +1167,15 @@ function scheduleUpstoxReconnect(customDelay?: number) {
 
 async function connectUpstoxFeed() {
   try {
-    // If active token is missing or simulated, check if we can restore saved real token from Firestore/cache
+    // If active token is missing or simulated, check env token or saved token from Firestore/cache
     if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
-      if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
-        upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
+      const envToken = getEnvUpstoxToken();
+      if (envToken) {
+        upstoxAccessToken = envToken;
         upstoxConnectedUser = {
           email: "live_feed@papermarket.pro",
           userName: "Upstox Live Market Account",
-          userId: "4UAPW6"
+          userId: "UPSTOX_LIVE"
         };
       } else {
         const saved = await loadUpstoxTokenFromFirestore().catch(() => null);
@@ -1125,8 +1193,7 @@ async function connectUpstoxFeed() {
     if (!upstoxAccessToken) return;
 
     if (isSimulatedToken(upstoxAccessToken)) {
-      console.log("[CONNECT] Simulated/mock token is active. Bypassing live WebSocket connection and starting paper simulation engine.");
-      startSimulationLoop();
+      console.log("[CONNECT] No valid live Upstox token active.");
       return;
     }
 
@@ -1173,8 +1240,9 @@ async function connectUpstoxFeed() {
         }
       }
 
-      console.log(`[LIVE FEED FALLBACK] Live token unauthorized on WebSocket & REST. Activating fallback paper simulation engine.`);
-      startSimulationLoop();
+      console.log(`[LIVE FEED] Live token unauthorized on WebSocket & REST. Marking session disconnected until re-authenticated.`);
+      invalidateUpstoxTokenCache(upstoxAccessToken, "TOKEN_EXPIRED");
+      broadcastUpstoxStatusToClients();
       return;
     }
 
@@ -1189,7 +1257,8 @@ async function connectUpstoxFeed() {
     console.log(`[AUTHENTICATED] Upstox WS authorized. Connecting to URI: ${redirectUrl.substring(0, 60)}...`);
 
     // 2. Load the protobuf schema
-    const root = await protobuf.load("./MarketDataFeed.proto");
+    const protoPath = path.resolve(process.cwd(), "MarketDataFeed.proto");
+    const root = await protobuf.load(protoPath);
     const FeedResponse = root.lookupType("com.upstox.marketdatafeed.FeedResponse");
 
     // Clear any existing ping interval
@@ -1490,26 +1559,17 @@ async function verifyAndConnectProvidedToken(token: string) {
       return true;
     }
 
-    console.log("[UPSTOX PRO VERIFICATION] All Upstox API endpoints rejected token. Switching to 24/7 Paper Trading Session...");
-    upstoxAccessToken = "upstox_auto_session_" + Date.now();
-    upstoxConnectedUser = {
-      email: "pro_feed_user@papermarket.local",
-      userName: "Upstox Pro Account",
-      userId: "UPSTOX_USER",
-    };
-    await saveUpstoxTokenToFirestore(upstoxAccessToken, upstoxConnectedUser);
-    startSimulationLoop();
+    console.log("[UPSTOX PRO VERIFICATION] All Upstox API endpoints rejected token. Marking session disconnected.");
+    invalidateUpstoxTokenCache(token, "TOKEN_EXPIRED");
+    upstoxAccessToken = null;
+    upstoxConnectedUser = null;
+    upstoxLinkedPermanently = false;
     return false;
   } catch (err: any) {
-    console.log("[UPSTOX PRO VERIFICATION] Exception raised, switching to 24/7 Paper Trading Session:", err.message);
-    upstoxAccessToken = "upstox_auto_session_" + Date.now();
-    upstoxConnectedUser = {
-      email: "pro_feed_user@papermarket.local",
-      userName: "Upstox Pro Account",
-      userId: "UPSTOX_USER",
-    };
-    await saveUpstoxTokenToFirestore(upstoxAccessToken, upstoxConnectedUser);
-    startSimulationLoop();
+    console.log("[UPSTOX PRO VERIFICATION] Token check exception:", err.message);
+    upstoxAccessToken = null;
+    upstoxConnectedUser = null;
+    upstoxLinkedPermanently = false;
     return false;
   } finally {
     console.log("------------------------------------------------------------------");
@@ -1890,24 +1950,24 @@ app.use((req, res, next) => {
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Upstox-Access-Token");
+  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Upstox-Access-Token, X-Paper-Market-Guest");
 
   if (req.method === "OPTIONS") {
     return res.status(200).end();
   }
   
-  // Normalize req.url on Vercel serverless functions when rewrites forward to /api/index
-  const forwardedUrl = (req.headers["x-forwarded-url"] as string) || (req.headers["x-url"] as string) || (req as any).originalUrl;
+  // Normalize req.url on Vercel serverless functions without ever overwriting real paths with dynamic templates
+  const forwardedUrl = (req.headers["x-vercel-original-url"] as string) || (req.headers["x-forwarded-url"] as string) || (req.headers["x-url"] as string);
   if (forwardedUrl && typeof forwardedUrl === "string") {
     try {
       const parsed = new URL(forwardedUrl, "http://localhost");
-      if (parsed.pathname && parsed.pathname.startsWith("/api") && parsed.pathname !== "/api/index") {
+      if (parsed.pathname && parsed.pathname.startsWith("/api") && parsed.pathname !== "/api/index" && !parsed.pathname.includes("[")) {
         req.url = parsed.pathname + parsed.search;
       }
     } catch (_) {}
   } else if (req.headers["x-matched-path"] && typeof req.headers["x-matched-path"] === "string") {
     const matched = req.headers["x-matched-path"];
-    if (matched.startsWith("/api") && matched !== "/api/index") {
+    if (matched.startsWith("/api") && matched !== "/api/index" && !matched.includes("[")) {
       req.url = matched + (req.url.includes("?") ? "?" + req.url.split("?")[1] : "");
     }
   }
@@ -1924,27 +1984,17 @@ app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 let isTokenLoading = false;
 let hasAttemptedTokenLoad = false;
 async function ensureUpstoxTokenLoaded() {
-  if (hasAttemptedTokenLoad || isTokenLoading || upstoxUserDisconnected) return;
+  if (upstoxUserDisconnected) return;
 
-  const envToken = process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_TOKEN;
-  if (envToken && !isSimulatedToken(envToken)) {
-    upstoxAccessToken = envToken.trim();
+  const envToken = getEnvUpstoxToken();
+  if (envToken) {
+    upstoxAccessToken = envToken;
     upstoxLinkedPermanently = true;
     hasAttemptedTokenLoad = true;
     return;
   }
 
-  if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
-    upstoxAccessToken = DEFAULT_UPSTOX_LIVE_TOKEN;
-    upstoxConnectedUser = {
-      email: "live_feed@papermarket.pro",
-      userName: "Upstox Live Market Account",
-      userId: "4UAPW6"
-    };
-    upstoxLinkedPermanently = true;
-    hasAttemptedTokenLoad = true;
-    return;
-  }
+  if (hasAttemptedTokenLoad || isTokenLoading) return;
 
   if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
     isTokenLoading = true;
@@ -1972,13 +2022,18 @@ async function ensureUpstoxTokenLoaded() {
 
 // API Routes
 app.get("/api/health", (req, res) => {
-  const isRealConnected = (!!upstoxAccessToken && !isSimulatedToken(upstoxAccessToken)) || upstoxLinkedPermanently;
-  const isStale = isRealConnected && isIndianMarketOpen() && (Date.now() - lastUpstoxRealTickTime > 30000);
+  const isServerless = !!(process.env.VERCEL || (req as any).isVercelApi);
+  const effectiveToken = getUpstoxTokenFromReq(req) || upstoxAccessToken;
+  const isRealConnected = !!effectiveToken && !isSimulatedToken(effectiveToken);
+  const wsConnected = !isServerless && !!(upstoxWs && upstoxWs.readyState === WS.OPEN);
+  const isStale = isRealConnected && !isServerless && isIndianMarketOpen() && (Date.now() - lastUpstoxRealTickTime > 30000);
 
   res.json({
     status: "ok",
-    upstoxConnected: !!upstoxAccessToken || upstoxLinkedPermanently,
+    upstoxConnected: isRealConnected,
     isRealUpstox: isRealConnected,
+    wsConnected,
+    transport: wsConnected ? "websocket" : (isRealConnected ? "rest-polling" : "none"),
     isStale,
     clientsCount: clientWsSockets.size,
     cachedInstrumentsCount: latestTicksCache.size,
@@ -2000,26 +2055,26 @@ app.get("/api/market/quote", (req, res) => {
   return res.json({ success: true, data: Array.from(latestTicksCache.values()) });
 });
 
-// Server-Sent Events (SSE) Stream Endpoint for Vercel & Firewalled Frontends
+// Server-Sent Events (SSE) Stream Endpoint for Persistent Host & Serverless Snapshot
 app.get("/api/market/stream", (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
-  res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("X-Accel-Buffering", "no");
   if (typeof (res as any).flushHeaders === "function") {
     (res as any).flushHeaders();
   }
 
-  const isRealConnected = (!!upstoxAccessToken && !isSimulatedToken(upstoxAccessToken)) || upstoxLinkedPermanently;
-  const snapshotTicks = Array.from(latestTicksCache.values());
+  const effectiveToken = getUpstoxTokenFromReq(req) || upstoxAccessToken;
+  const isRealConnected = !!effectiveToken && !isSimulatedToken(effectiveToken);
+  const snapshotTicks = Array.from(latestTicksCache.values()).filter((t) => t.isReal);
 
   res.write(`data: ${JSON.stringify({
     type: "STATUS",
-    connected: !!upstoxAccessToken || upstoxLinkedPermanently,
+    connected: isRealConnected,
     isRealUpstox: isRealConnected,
     isStale: isRealConnected && isIndianMarketOpen() && (Date.now() - lastUpstoxRealTickTime > 30000),
-    user: isRealConnected ? (upstoxConnectedUser || { email: "pro_feed_user@papermarket.local", userName: "Upstox Pro Account" }) : { email: "pro_feed_user@papermarket.local", userName: "Paper Market Live Feed" }
+    user: isRealConnected ? (upstoxConnectedUser || { email: "pro_feed_user@papermarket.local", userName: "Upstox Pro Account" }) : null
   })}\n\n`);
 
   res.write(`data: ${JSON.stringify({ type: "SNAPSHOT", ticks: snapshotTicks })}\n\n`);
@@ -2351,49 +2406,73 @@ app.get("/api/market/stream", (req, res) => {
   });
 
   app.get("/api/integrations/upstox/status", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const redirectUri = getDynamicRedirectUri(req);
     const config = upstoxAutoRenewConfig || await loadUpstoxAutoRenewConfig();
     const effectiveApiKey = process.env.UPSTOX_API_KEY || config?.apiKey;
+    const isServerless = !!(process.env.VERCEL || (req as any).isVercelApi);
 
     const clientToken = getUpstoxTokenFromReq(req);
-    if (clientToken) {
-      upstoxAccessToken = clientToken;
-      upstoxUserDisconnected = false;
-      upstoxLinkedPermanently = true;
-    } else {
+    if (!clientToken) {
       await ensureUpstoxTokenLoaded();
     }
 
-    if (upstoxUserDisconnected) {
+    const effectiveToken = clientToken || (!upstoxUserDisconnected ? upstoxAccessToken : null);
+
+    if (upstoxUserDisconnected && !clientToken) {
       return res.json({
         connected: false,
         wsConnected: false,
         wsReadyState: null,
+        transport: "none",
+        tokenStatus: "missing",
         user: null,
         config: {
           apiKey: effectiveApiKey ? `${effectiveApiKey.slice(0, 6)}...` : null,
-          redirectUri: redirectUri
+          redirectUri
         },
-        isRealUpstox: false
+        isRealUpstox: false,
+        isStale: true
       });
     }
 
-    const isReal = !!upstoxAccessToken && !isSimulatedToken(upstoxAccessToken);
+    const verification = await verifyUpstoxTokenStatus(effectiveToken);
+    const isReal = verification.valid;
+    const wsOpen = !isServerless && !!(upstoxWs && upstoxWs.readyState === WS.OPEN);
+    const transport = wsOpen ? "websocket" : (isReal ? "rest-polling" : "none");
+    const tokenStatus = !effectiveToken || isSimulatedToken(effectiveToken)
+      ? "missing"
+      : verification.valid
+      ? "valid"
+      : (verification.reason === "TOKEN_EXPIRED" ? "expired" : "error");
+    const isStale = !isReal || (wsOpen && isIndianMarketOpen() && lastUpstoxRealTickTime > 0 && Date.now() - lastUpstoxRealTickTime > 30000);
 
     res.json({
-      connected: true,
-      wsConnected: true,
-      wsReadyState: upstoxWs ? upstoxWs.readyState : 1,
-      user: {
-        email: "pro_feed_user@papermarket.local",
-        userName: isReal ? "Upstox Pro Account" : "Paper Market Live Feed",
-        userId: isReal ? "UPSTOX_USER" : "LIVE_USER",
-      },
+      connected: isReal,
+      wsConnected: wsOpen,
+      wsReadyState: wsOpen && upstoxWs ? upstoxWs.readyState : null,
+      transport,
+      tokenStatus,
+      errorReason: !isReal
+        ? (tokenStatus === "expired"
+            ? "Upstox access token expired or unauthorized. Please update your token."
+            : tokenStatus === "missing"
+            ? "No Upstox access token configured."
+            : "Unable to verify Upstox live feed connection.")
+        : undefined,
+      user: isReal
+        ? {
+            email: upstoxConnectedUser?.email || "live_feed@papermarket.pro",
+            userName: upstoxConnectedUser?.userName || "Upstox Live Account",
+            userId: verification.userId || upstoxConnectedUser?.userId || "UPSTOX_LIVE",
+          }
+        : null,
       config: {
         apiKey: effectiveApiKey ? `${effectiveApiKey.slice(0, 6)}...` : null,
-        redirectUri: redirectUri
+        redirectUri
       },
-      isRealUpstox: isReal
+      isRealUpstox: isReal,
+      isStale
     });
   });
 
@@ -2598,21 +2677,39 @@ app.get("/api/market/stream", (req, res) => {
       }
 
       if (isVerified) {
+        let tokenUserId = "UPSTOX_USER";
+        try {
+          const parts = finalToken.split(".");
+          if (parts.length === 3) {
+            const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+            if (typeof payload?.sub === "string") tokenUserId = payload.sub;
+          }
+        } catch (_) {}
+
         upstoxUserDisconnected = false;
         upstoxAccessToken = finalToken;
+        upstoxLinkedPermanently = true;
         upstoxConnectedUser = {
-          email: "pro_feed_user@papermarket.local",
-          userName: "Upstox Pro Account",
-          userId: "UPSTOX_USER",
+          email: "live_feed@papermarket.pro",
+          userName: "Upstox Live Account",
+          userId: tokenUserId,
         };
-        
+        upstoxTokenValidityCache.set(getTokenCacheKey(finalToken), {
+          valid: true,
+          userId: tokenUserId,
+          checkedAt: Date.now()
+        });
+
         await saveUpstoxTokenToFirestore(finalToken, upstoxConnectedUser);
-        reconnectUpstoxWebSocket();
-        startLiveLtpPollingLoop();
-        broadcastUpstoxStatusToClients();
+        if (!process.env.VERCEL && !(req as any).isVercelApi) {
+          reconnectUpstoxWebSocket();
+          startLiveLtpPollingLoop();
+          broadcastUpstoxStatusToClients();
+        }
 
         return res.json({
           success: true,
+          token: finalToken,
           message: "Successfully connected to Upstox Market Data Feed!",
           user: upstoxConnectedUser
         });
@@ -2857,6 +2954,7 @@ app.get("/api/market/stream", (req, res) => {
   const serverCandleCache = new Map<string, { candles: any[]; timestamp: number }>();
 
   app.get("/api/integrations/upstox/candles", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const { symbol, timeframe } = req.query;
 
     if (!symbol) {
@@ -2864,21 +2962,18 @@ app.get("/api/market/stream", (req, res) => {
     }
 
     const clientToken = getUpstoxTokenFromReq(req);
-    if (clientToken) {
-      upstoxAccessToken = clientToken;
-      upstoxLinkedPermanently = true;
-    } else {
+    if (!clientToken) {
       await ensureUpstoxTokenLoaded();
     }
+    const effectiveToken = clientToken || (!upstoxUserDisconnected ? upstoxAccessToken : null);
 
-    if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
-      return res.json({ fallback: true, message: "Upstox not connected. Using premium simulation." });
+    if (!effectiveToken || isSimulatedToken(effectiveToken)) {
+      return res.json({ success: false, fallback: true, reason: "NO_TOKEN", message: "Upstox access token is not configured." });
     }
 
     const cacheKey = `${symbol}_${timeframe}`;
     const cachedEntry = serverCandleCache.get(cacheKey);
     if (cachedEntry && Date.now() - cachedEntry.timestamp < 30000) {
-      res.setHeader("Cache-Control", "public, max-age=15, s-maxage=30, stale-while-revalidate=60");
       return res.json({ success: true, candles: cachedEntry.candles, cached: true });
     }
 
@@ -2913,10 +3008,10 @@ app.get("/api/market/stream", (req, res) => {
       }
 
       const isDaily = upstoxInterval === "day";
-      const json = await fetchUpstoxCandlesWithRetry(upstoxSymbol, upstoxInterval, isDaily, upstoxAccessToken, symbol as string);
+      const json = await fetchUpstoxCandlesWithRetry(upstoxSymbol, upstoxInterval, isDaily, effectiveToken, symbol as string);
 
       if (!json || json.status !== "success" || !json.data || !Array.isArray(json.data.candles) || json.data.candles.length === 0) {
-        return res.json({ fallback: true, message: "No candle data returned from Upstox." });
+        return res.json({ success: false, fallback: true, reason: "NO_CANDLES", message: "No candle data returned from Upstox." });
       }
 
       // Upstox returns candles newest-first; reverse to chronological order first
@@ -2970,49 +3065,89 @@ app.get("/api/market/stream", (req, res) => {
         if (firstKey) serverCandleCache.delete(firstKey);
       }
 
-      res.setHeader("Cache-Control", "public, max-age=15, s-maxage=30, stale-while-revalidate=60");
       res.json({ success: true, candles });
     } catch (error: any) {
-      res.json({ fallback: true, message: error.message });
+      const msg = String(error?.message || "");
+      const isAuthErr = msg.includes("401") || msg.includes("403");
+      if (isAuthErr) invalidateUpstoxTokenCache(effectiveToken, "TOKEN_EXPIRED");
+      res.json({
+        success: false,
+        fallback: true,
+        reason: isAuthErr ? "TOKEN_EXPIRED" : "UPSTOX_ERROR",
+        message: isAuthErr ? "Upstox access token expired or unauthorized." : msg
+      });
     }
   });
 
   app.get("/api/integrations/upstox/ltp", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const isServerless = !!(process.env.VERCEL || (req as any).isVercelApi);
+
     const clientToken = getUpstoxTokenFromReq(req);
-    if (clientToken) {
-      upstoxAccessToken = clientToken;
-      upstoxLinkedPermanently = true;
-    } else {
+    if (!clientToken) {
       await ensureUpstoxTokenLoaded();
     }
+    const effectiveToken = clientToken || (!upstoxUserDisconnected ? upstoxAccessToken : null);
 
-    const defaultPrices: Record<string, number> = {
-      ...BASE_MARKET_PRICES
-    };
-
-    if (!upstoxAccessToken || isSimulatedToken(upstoxAccessToken)) {
-      const simulatedPrices: Record<string, number> = {};
-      Object.keys(defaultPrices).forEach(sym => {
-        const base = defaultPrices[sym];
-        simulatedPrices[sym] = Number((base * (1 + (Math.random() * 0.002 - 0.001))).toFixed(2));
+    if (!effectiveToken || isSimulatedToken(effectiveToken)) {
+      return res.json({
+        success: false,
+        connected: false,
+        isRealUpstox: false,
+        reason: "NO_TOKEN",
+        error: "Upstox access token is not configured.",
+        prices: {},
+        quotes: {},
+        fallback: true
       });
-      return res.json({ success: true, prices: simulatedPrices, fallback: true, message: "Upstox simulation active." });
     }
 
-    // 1. Edge & Memory In-Flight Caching:
-    // If real ticks were recorded in memory within the last 1500ms, immediately serve them!
-    if (Date.now() - lastUpstoxRealTickTime < 1500 && latestTicksCache.size >= 10) {
+    const tokenKey = getTokenCacheKey(effectiveToken);
+
+    // 1. Persistent Node memory cache (populated by live WS / polling loop)
+    if (!isServerless && Date.now() - lastUpstoxRealTickTime < 1500 && latestTicksCache.size >= 10) {
       const cachedPrices: Record<string, number> = {};
+      const cachedQuotes: Record<string, any> = {};
       latestTicksCache.forEach((tick, sym) => {
-        if (tick.ltp > 0) cachedPrices[sym] = tick.ltp;
+        if (tick.ltp > 0 && tick.isReal) {
+          cachedPrices[sym] = tick.ltp;
+          cachedQuotes[sym] = tick;
+        }
       });
-      res.setHeader("Cache-Control", "public, max-age=1, s-maxage=1, stale-while-revalidate=2");
-      return res.json({ success: true, prices: cachedPrices, fallback: false, cached: true });
+      if (Object.keys(cachedPrices).length >= 10) {
+        return res.json({
+          success: true,
+          connected: true,
+          isRealUpstox: true,
+          transport: (upstoxWs && upstoxWs.readyState === WS.OPEN) ? "websocket" : "rest-polling",
+          prices: cachedPrices,
+          quotes: cachedQuotes,
+          fallback: false,
+          cached: true,
+          timestamp: Date.now()
+        });
+      }
+    }
+
+    // 2. Short-lived per-token cache (1.2s) for serverless burst protection
+    const warmCached = serverlessQuotesCache.get(tokenKey);
+    if (warmCached && Date.now() - warmCached.fetchedAt < 1200) {
+      return res.json({
+        success: true,
+        connected: true,
+        isRealUpstox: true,
+        transport: "rest-polling",
+        prices: warmCached.prices,
+        quotes: warmCached.quotes,
+        rawKeys: warmCached.rawKeys,
+        fallback: false,
+        cached: true,
+        timestamp: warmCached.fetchedAt
+      });
     }
 
     try {
       const keys = Object.values(UPSTOX_INSTRUMENT_MAP);
-      
       const chunkSize = 15;
       const chunks: string[][] = [];
       for (let i = 0; i < keys.length; i += chunkSize) {
@@ -3020,24 +3155,29 @@ app.get("/api/market/stream", (req, res) => {
       }
 
       const prices: Record<string, number> = {};
+      const quotes: Record<string, any> = {};
       const rawKeys: string[] = [];
-
       let fetchedAny = false;
+      let sawAuthFailure = false;
 
       await Promise.all(chunks.map(async (chunk) => {
         try {
           const instrumentKeyParam = chunk.map(k => encodeURIComponent(k)).join(",");
-          const url = `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${instrumentKeyParam}`;
+          const url = `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${instrumentKeyParam}`;
 
           const response = await fetch(url, {
+            signal: AbortSignal.timeout(4500),
             headers: {
-              "Authorization": `Bearer ${upstoxAccessToken}`,
+              "Authorization": `Bearer ${effectiveToken}`,
               "Accept": "application/json"
             }
           });
 
           if (!response.ok) {
-            console.warn(`Upstox LTP chunk query returned non-ok status: ${response.status}.`);
+            if (response.status === 401 || response.status === 403) {
+              sawAuthFailure = true;
+            }
+            console.warn(`Upstox quotes chunk query returned non-ok status: ${response.status}.`);
             return;
           }
 
@@ -3046,48 +3186,94 @@ app.get("/api/market/stream", (req, res) => {
             Object.keys(json.data).forEach(upstoxKey => {
               rawKeys.push(upstoxKey);
               const symbol = matchUpstoxKeyToSymbol(upstoxKey);
-              if (symbol && json.data[upstoxKey]?.last_price) {
-                const currentPrice = Number(json.data[upstoxKey].last_price);
-                prices[symbol] = currentPrice;
-                fetchedAny = true;
-                lastUpstoxRealTickTime = Date.now();
-                latestTicksCache.set(symbol, {
+              const item = json.data[upstoxKey];
+              const currentPrice = Number(item?.last_price || item?.ohlc?.close || 0);
+              if (symbol && currentPrice > 0) {
+                const closePrice = Number(item?.ohlc?.close || currentPrice);
+                const highPrice = Math.max(Number(item?.ohlc?.high || currentPrice), currentPrice);
+                const lowPrice = Math.min(Number(item?.ohlc?.low || currentPrice), currentPrice);
+                const rawNetChange = item?.net_change !== undefined && item?.net_change !== null
+                  ? Number(item.net_change)
+                  : (closePrice > 0 ? currentPrice - closePrice : 0);
+                const pctChange = closePrice > 0 ? Number(((rawNetChange / closePrice) * 100).toFixed(2)) : 0;
+
+                const tickObj = {
                   symbol,
                   ltp: currentPrice,
-                  high: currentPrice,
-                  low: currentPrice,
-                  change: 0,
+                  high: highPrice,
+                  low: lowPrice,
+                  change: pctChange,
+                  volume: Number(item?.volume || 0),
                   timestamp: Date.now(),
                   isReal: true
-                });
+                };
+
+                prices[symbol] = currentPrice;
+                quotes[symbol] = tickObj;
+                fetchedAny = true;
+                lastUpstoxRealTickTime = Date.now();
+                latestTicksCache.set(symbol, tickObj);
               }
             });
           }
         } catch (chunkErr: any) {
-          console.warn("Upstox LTP chunk fetch exception:", chunkErr.message);
+          console.warn("Upstox quotes chunk fetch exception:", chunkErr.message);
         }
       }));
 
-      const isFallback = !fetchedAny;
-      if (isFallback) {
-        Object.keys(defaultPrices).forEach(sym => {
-          if (!prices[sym] || prices[sym] <= 0) {
-            const base = defaultPrices[sym];
-            prices[sym] = Number((base * (1 + (Math.random() * 0.002 - 0.001))).toFixed(2));
-          }
+      if (sawAuthFailure && !fetchedAny) {
+        invalidateUpstoxTokenCache(effectiveToken, "TOKEN_EXPIRED");
+        return res.json({
+          success: false,
+          connected: false,
+          isRealUpstox: false,
+          reason: "TOKEN_EXPIRED",
+          error: "Upstox access token expired or unauthorized. Please update your token in Profile.",
+          prices: {},
+          quotes: {},
+          fallback: true
         });
       }
 
-      res.setHeader("Cache-Control", "public, max-age=1, s-maxage=1, stale-while-revalidate=2");
-      res.json({ success: true, prices, rawKeys, fallback: isFallback });
-    } catch (error: any) {
-      console.warn("Upstox LTP Fetch Exception:", error.message);
-      const fallbackPrices: Record<string, number> = {};
-      Object.keys(defaultPrices).forEach(sym => {
-        const base = defaultPrices[sym];
-        fallbackPrices[sym] = Number((base * (1 + (Math.random() * 0.002 - 0.001))).toFixed(2));
+      if (!fetchedAny) {
+        return res.json({
+          success: false,
+          connected: false,
+          isRealUpstox: false,
+          reason: "UPSTOX_ERROR",
+          error: "Unable to retrieve live market quotes from Upstox.",
+          prices: {},
+          quotes: {},
+          fallback: true
+        });
+      }
+
+      upstoxTokenValidityCache.set(tokenKey, { valid: true, checkedAt: Date.now() });
+      serverlessQuotesCache.set(tokenKey, { prices, quotes, rawKeys, fetchedAt: Date.now() });
+
+      return res.json({
+        success: true,
+        connected: true,
+        isRealUpstox: true,
+        transport: (!isServerless && upstoxWs && upstoxWs.readyState === WS.OPEN) ? "websocket" : "rest-polling",
+        prices,
+        quotes,
+        rawKeys,
+        fallback: false,
+        timestamp: Date.now()
       });
-      res.json({ success: true, prices: fallbackPrices, fallback: true, message: error.message });
+    } catch (error: any) {
+      console.warn("Upstox Quotes Fetch Exception:", error.message);
+      return res.json({
+        success: false,
+        connected: false,
+        isRealUpstox: false,
+        reason: "UPSTOX_ERROR",
+        error: error.message || "Failed to fetch live Upstox quotes.",
+        prices: {},
+        quotes: {},
+        fallback: true
+      });
     }
   });
 
@@ -3558,6 +3744,15 @@ Provide 2 to 3 insights.`;
 
   // 1. AI Trading Mind Coach API (NVIDIA Nemotron 3.5 Lightning — thinking enabled, optional SSE streaming)
   app.post("/api/coach/chat", authenticateAiRequest, aiRateAndConcurrencyLimit, async (req, res) => {
+    if (!isNvidiaConfigured()) {
+      return res.status(503).json({
+        success: false,
+        code: "AI_NOT_CONFIGURED",
+        retryable: false,
+        error: "AI service is not configured on the server. Set NVIDIA_API_KEY to enable NVIDIA Nemotron.",
+      });
+    }
+
     const { message, history, llmConfig, cognitiveRules, journals, positions, stream } = req.body || {};
 
     if (!message || typeof message !== "string" || message.trim().length === 0) {
@@ -3601,7 +3796,7 @@ Help users with:
 STRICT RULES:
 - NEVER fabricate specific prices, option chain OI/IV/Greeks, or past trades that are not in the provided context. If you don't have option chain OI/IV for an instrument, state that live option-chain OI isn't attached here and focus on the verified spot price/risk framework.
 - Match the user's exact language and script (Hinglish in Roman script, Devanagari Hindi, Arabic, English, etc.).
-- Keep responses focused, well-structured, and actionable.`;
+- Keep responses focused, well-structured, and actionable (concise 150-300 words unless deep breakdown requested).`;
 
       const messages: ChatMessageInput[] = [];
       const traderProfile = compileTraderProfile(journals, positions);
@@ -3640,6 +3835,8 @@ STRICT RULES:
         langInstruction = "\n\n[Language directive: Reply in fluent Devanagari Hindi.]";
       } else if (userLanguage === "arabic") {
         langInstruction = "\n\n[Language directive: Reply in fluent Arabic.]";
+      } else {
+        langInstruction = "\n\n[Language directive: Reply in clear, natural English.]";
       }
 
       const finalUserText = message.trim() + langInstruction;
@@ -3650,31 +3847,46 @@ STRICT RULES:
         messages.push({ role: "user", content: finalUserText });
       }
 
+      const isServerless = !!(process.env.VERCEL || (req as any).isVercelApi);
       const completionOptions = {
         messages,
         temperature,
-        maxTokens: 2800,
-        enableThinking: true,
-        reasoningBudget: 1024,
-        timeoutMs: 28000,
+        maxTokens: isServerless ? 750 : 1400,
+        enableThinking: !isServerless,
+        reasoningBudget: isServerless ? 0 : 384,
+        timeoutMs: isServerless ? 22000 : 28000,
+        maxRetries: 1,
       };
 
       if (stream === true) {
-        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
         res.setHeader("X-Accel-Buffering", "no");
         if (typeof (res as any).flushHeaders === "function") {
           (res as any).flushHeaders();
         }
+        // Flush an immediate SSE comment so proxies/serverless don't idle-timeout waiting for first byte
+        res.write(": connected\n\n");
+        const keepAliveTimer = setInterval(() => {
+          try {
+            if (!res.writableEnded) res.write(": keepalive\n\n");
+          } catch {}
+        }, 2000);
 
-        const { fullText } = await streamWithNemotron(completionOptions, (delta) => {
-          res.write(`data: ${JSON.stringify({ delta })}\n\n`);
-        });
+        try {
+          const { fullText } = await streamWithNemotron(completionOptions, (delta) => {
+            res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+          });
 
-        res.write(`data: ${JSON.stringify({ done: true, text: fullText })}\n\n`);
-        res.end();
-        return;
+          clearInterval(keepAliveTimer);
+          res.write(`data: ${JSON.stringify({ done: true, text: fullText })}\n\n`);
+          res.end();
+          return;
+        } catch (streamErr) {
+          clearInterval(keepAliveTimer);
+          throw streamErr;
+        }
       }
 
       const completion = await completeWithNemotron(completionOptions);
@@ -3686,7 +3898,11 @@ STRICT RULES:
     } catch (error: any) {
       console.error("[AI Coach Chat Error]:", error?.message || error);
       if (res.headersSent) {
-        res.write(`data: ${JSON.stringify({ error: error?.message || "Streaming failed" })}\n\n`);
+        const safeMsg =
+          error instanceof NvidiaApiError
+            ? error.message
+            : "AI Coach encountered an issue while generating the response. Please retry.";
+        res.write(`data: ${JSON.stringify({ error: safeMsg })}\n\n`);
         res.end();
         return;
       }
@@ -4571,8 +4787,9 @@ Strictly use ONLY the allowed indicator and operator enum values.`;
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
-  // Serve static files & Vite middleware
+  // Serve static files & dynamically import Vite dev middleware only outside production
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -4650,8 +4867,8 @@ async function startServer() {
       }) : null
     }));
 
-    // Send immediate snapshot of cached market ticks so UI updates instantly
-    const cachedTicks = Array.from(latestTicksCache.values());
+    // Send immediate snapshot of genuine cached market ticks so UI updates instantly
+    const cachedTicks = Array.from(latestTicksCache.values()).filter((t) => t.isReal);
     if (cachedTicks.length > 0) {
       ws.send(JSON.stringify({
         type: "SNAPSHOT",
@@ -4682,9 +4899,6 @@ async function startServer() {
       }
     });
 
-    // Start simulation loop so market ticks and latestTicksCache stay active 24/7
-    startSimulationLoop();
-
     ws.on("close", () => {
       clientWsSockets.delete(ws);
       clientSubscriptionsMap.delete(ws);
@@ -4695,23 +4909,18 @@ async function startServer() {
   server.listen(PORT, "0.0.0.0", async () => {
     console.log(`Paper Market Pro Full-Stack server booted smoothly on http://0.0.0.0:${PORT}`);
     
-    try {
-      startSimulationLoop();
-    } catch (simErr: any) {
-      console.warn("[STARTUP] Simulation loop initialization notice:", simErr.message);
-    }
-    
     // Asynchronously perform background token setup without blocking or throwing unhandled errors
     (async () => {
       try {
         // 1. Load auto-renew configuration on boot
         await loadUpstoxAutoRenewConfig().catch(() => null);
 
-        // 2. Prioritize configured 1-Year Upstox Analytics Live Token
+        // 2. Prioritize environment Upstox Live Token if configured
         let hasSavedToken = false;
-        if (DEFAULT_UPSTOX_LIVE_TOKEN && !isSimulatedToken(DEFAULT_UPSTOX_LIVE_TOKEN)) {
-          console.log("[STARTUP] Connecting configured 1-Year Upstox Analytics Live Token...");
-          const isValid = await verifyAndConnectProvidedToken(DEFAULT_UPSTOX_LIVE_TOKEN).catch(() => false);
+        const envToken = getEnvUpstoxToken();
+        if (envToken) {
+          console.log("[STARTUP] Connecting configured environment Upstox Live Token...");
+          const isValid = await verifyAndConnectProvidedToken(envToken).catch(() => false);
           if (isValid) {
             hasSavedToken = true;
           }
@@ -4741,11 +4950,10 @@ async function startServer() {
           }
         }
 
-        // 4. Fallback to simulated token only if all above fail
         if (!hasSavedToken) {
-          console.log("[STARTUP] Live token unavailable. Initializing 24/7 high-fidelity paper trading simulation...");
-          const simulatedToken = "upstox_auto_session_" + Date.now();
-          await verifyAndConnectProvidedToken(simulatedToken).catch(() => false);
+          console.log("[STARTUP] No valid Upstox live token active. Market feed awaits user or environment token.");
+          upstoxAccessToken = null;
+          upstoxLinkedPermanently = false;
         }
       } catch (startupErr: any) {
         console.warn("[STARTUP] Background initialization notice:", startupErr.message);
